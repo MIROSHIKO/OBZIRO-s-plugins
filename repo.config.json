@@ -6,13 +6,10 @@
       "latest": "1.0.3"
     },
     "com.miroshiko.arabicrtl": {
-      "latest": "0.1.0"
-    },
-    "com.miroshiko.chatbubbles": {
-      "latest": "0.1.0"
+      "latest": "0.1.1"
     },
     "com.miroshiko.presence": {
-      "latest": "0.1.0"
+      "latest": "0.1.1"
     }
   }
 }

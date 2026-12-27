@@ -1,10 +1,12 @@
 /*
  * PresenceEverywhere — Valenced Mobile Plugin
  *
- * Adds a status dot (online / idle / DND / offline) and a platform badge
- * (mobile / desktop / web / embedded / VR) to user avatars anywhere they render.
- * Presence is read from Discord's PresenceStore (`getStatus` + `getClientStatus`),
- * so it is the real, current presence — not a guess.
+ * Adds a live status dot (online / idle / DND / offline) and a platform badge
+ * (mobile / desktop / web / console / VR) to user avatars that Discord renders
+ * from JS. Presence is read from PresenceStore.getStatus + getClientStatus, so
+ * it reflects the real current session. Discord's message list is native, so
+ * this targets the React avatar surfaces (profile header, user popouts, and any
+ * module exposing an Avatar renderer).
  */
 
 declare const valenced: any;
@@ -36,11 +38,11 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const PLATFORM_GLYPH: Record<string, string> = {
-    mobile: "📱",
-    desktop: "🖥",
-    web: "🌐",
-    embedded: "🎮",
-    vr: "🥽",
+    mobile: "\u{1F4F1}",
+    desktop: "\u{1F5A5}",
+    web: "\u{1F310}",
+    embedded: "\u{1F3AE}",
+    vr: "\u{1F97D}",
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -111,7 +113,7 @@ function decorate(original: any, target: any, args: any[]): any {
 
     const props = args?.[0] ?? {};
     const userId = userIdOf(props);
-    if (!userId) return base; // guild icons, channel icons, etc.
+    if (!userId) return base;
 
     const React = valenced.react?.React;
     const { View, Text } = valenced.react?.ReactNative ?? {};
@@ -170,54 +172,62 @@ function decorate(original: any, target: any, args: any[]): any {
     }
 }
 
-function patchAvatars(cleanup: (fn?: () => void) => void): void {
+function patchMethod(target: any, key: string, cleanup: (fn?: () => void) => void): boolean {
     const patcher = valenced.patcher;
-    if (!patcher?.instead) return;
+    if (!patcher?.instead || !target || typeof target[key] !== "function") return false;
+    try {
+        cleanup(patcher.instead(target, key, (args: any[], original: any) => decorate(original, target, args)));
+        return true;
+    } catch {
+        return false;
+    }
+}
 
+function patchModule(mod: any, cleanup: (fn?: () => void) => void): void {
+    if (!mod) return;
+    const def = mod.default ?? mod;
+    if (def && typeof def.render === "function") {
+        patchMethod(def, "render", cleanup);
+    } else if (typeof def === "function") {
+        patchMethod(mod, mod.default ? "default" : "default", cleanup);
+    }
+}
+
+function patchAvatars(cleanup: (fn?: () => void) => void): void {
     const Design = valenced.discord?.design?.Design;
-    let patched = false;
-
     if (Design && typeof Design.Avatar === "function") {
-        try {
-            cleanup(
-                patcher.instead(Design, "Avatar", (args: any[], original: any) =>
-                    decorate(original, Design, args)
-                )
-            );
-            patched = true;
-        } catch {
-            // read-only export, fall back to module finders
-        }
+        patchMethod(Design, "Avatar", cleanup);
     }
 
-    if (patched) return;
-
-    const finders = valenced.modules?.finders;
-    const withName = finders?.filters?.withName;
-    if (!finders?.getModules || !withName) return;
-
-    const install = (mod: any) => {
-        if (!mod || typeof mod.default !== "function") return;
+    const importedFinders = valenced.discord?.utils?.modules?.finders;
+    if (importedFinders?.getModuleWithImportedPath) {
         try {
             cleanup(
-                patcher.instead(mod, "default", (args: any[], original: any) =>
-                    decorate(original, mod, args)
+                importedFinders.getModuleWithImportedPath(
+                    "modules/profile_customization/native/HeaderAvatar.tsx",
+                    (mod: any) => patchModule(mod, cleanup)
                 )
             );
         } catch {
             // ignore
         }
-    };
+    }
 
-    try {
-        cleanup(
-            finders.getModules(withName("Avatar"), install, {
-                cached: true,
-                returnNamespace: true,
-            })
-        );
-    } catch {
-        // ignore
+    const finders = valenced.modules?.finders;
+    const withName = finders?.filters?.withName;
+    if (!finders?.getModules || !withName) return;
+
+    for (const name of ["HeaderAvatar", "Avatar", "UserAvatar", "MemberListItem"]) {
+        try {
+            cleanup(
+                finders.getModules(withName(name), (mod: any) => patchModule(mod, cleanup), {
+                    cached: true,
+                    returnNamespace: true,
+                })
+            );
+        } catch {
+            // ignore
+        }
     }
 }
 
@@ -255,19 +265,19 @@ function SettingsComponent({ api: { jsonStorage: storage } }: any) {
                 children: [
                     jsx(TableSwitchRow, {
                         label: "Enable Presence Everywhere",
-                        subLabel: "Live status dot on every user avatar.",
+                        subLabel: "Live status dot on user avatars.",
                         value: read("enabled"),
                         onValueChange: (value: boolean) => setField({ enabled: value }),
                     }),
                     jsx(TableSwitchRow, {
                         label: "Show Status Dot",
-                        subLabel: "Coloured dot: green online, amber idle, red DND, grey offline.",
+                        subLabel: "Green online, amber idle, red DND, grey offline.",
                         value: read("showDot"),
                         onValueChange: (value: boolean) => setField({ showDot: value }),
                     }),
                     jsx(TableSwitchRow, {
                         label: "Show Platform Badge",
-                        subLabel: "📱 mobile, 🖥 desktop, 🌐 web, 🎮 console, 🥽 VR.",
+                        subLabel: "Mobile, desktop, web, console or VR.",
                         value: read("showPlatform"),
                         onValueChange: (value: boolean) => setField({ showPlatform: value }),
                     }),

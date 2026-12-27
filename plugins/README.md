@@ -22,10 +22,6 @@ plugins/
     manifest.json
     js/
       index.ts
-  com.miroshiko.chatbubbles/     # iMessage/Messenger bubbles
-    manifest.json
-    js/
-      index.ts
   com.miroshiko.presence/        # status dot + platform badge everywhere
     manifest.json
     js/

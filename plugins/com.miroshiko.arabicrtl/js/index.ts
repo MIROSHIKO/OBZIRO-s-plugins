@@ -1,34 +1,32 @@
 /*
  * ArabicRTL — Valenced Mobile Plugin
  *
- * Fixes mixed Arabic/English direction in chat: Arabic-dominant messages get
- * `writingDirection: rtl` and right alignment, so punctuation, brackets and
- * emoji land on the correct side instead of jumping to the end of the line.
- *
- * Purely a text-style post-process of Discord's message content — it never
- * touches layout containers, so it cannot break the message list.
+ * Discord Mobile renders the message list natively from a serializable row
+ * object (`RowManager.generate`). So the fix is applied where it actually
+ * reaches the renderer: Arabic-dominant text nodes in `row.message.content`
+ * are wrapped with Unicode bidi isolates (RLI … PDI) so the native text engine
+ * lays punctuation, brackets and emoji out right-to-left.
  */
 
 declare const valenced: any;
 declare const plugin: (def: any) => any;
 
 type Direction = "auto" | "rtl" | "ltr";
-type Alignment = "auto" | "right" | "left";
 
 interface Cfg {
     enabled: boolean;
     direction: Direction;
-    alignment: Alignment;
 }
 
 const DEFAULT: Cfg = {
     enabled: true,
     direction: "auto",
-    alignment: "auto",
 };
 
 const ARABIC = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const LATIN = /[A-Za-z]/;
+const RLI = "\u2067";
+const PDI = "\u2069";
 
 let storageRef: any = null;
 
@@ -36,17 +34,14 @@ function normalize(raw?: Partial<Cfg>): Cfg {
     const src = { ...DEFAULT, ...(storageRef?.cache ?? {}), ...(raw ?? {}) };
     const direction: Direction =
         src.direction === "rtl" || src.direction === "ltr" ? src.direction : "auto";
-    const alignment: Alignment =
-        src.alignment === "right" || src.alignment === "left" ? src.alignment : "auto";
-    return { enabled: src.enabled !== false, direction, alignment };
+    return { enabled: src.enabled !== false, direction };
 }
 
 function getConfig(): Cfg {
     return normalize();
 }
 
-function isArabicDominant(text: unknown): boolean {
-    if (typeof text !== "string" || !text) return false;
+function isArabicDominant(text: string): boolean {
     let arabic = 0;
     let latin = 0;
     for (const ch of text) {
@@ -56,64 +51,59 @@ function isArabicDominant(text: unknown): boolean {
     return arabic > 0 && arabic >= latin;
 }
 
-function messageText(message: any): string {
-    const content = message?.content;
-    if (typeof content === "string") return content;
-    const text = content?.text ?? message?.embeds?.[0]?.rawTitle;
-    return typeof text === "string" ? text : "";
+function wrapText(text: string, direction: Direction): string | null {
+    if (!text) return null;
+    if (text.startsWith(RLI) && text.endsWith(PDI)) return null;
+    const rtl = direction === "rtl" ? true : direction === "auto" ? isArabicDominant(text) : false;
+    return rtl ? RLI + text + PDI : null;
 }
 
-function resolveStyle(
-    cfg: Cfg,
-    text: string
-): { writingDirection: string; textAlign: string } | null {
-    if (!cfg.enabled || cfg.direction === "ltr") return null;
-    const rtl = cfg.direction === "rtl" ? true : isArabicDominant(text);
-    if (!rtl) return null;
-    const textAlign = cfg.alignment === "auto" ? "right" : cfg.alignment;
-    return { writingDirection: "rtl", textAlign };
+function transformNodes(nodes: any, direction: Direction): any {
+    if (!Array.isArray(nodes)) return nodes;
+    return nodes.map((node: any) => transformNode(node, direction));
 }
 
-function applyStyle(node: any, dir: string, align: string): any {
-    const React = valenced.react?.React;
-    if (!node || !React?.isValidElement) return node;
-    if (Array.isArray(node)) return node.map((child: any) => applyStyle(child, dir, align));
-    try {
-        if (!React.isValidElement(node)) return node;
-        const existing = node.props?.style;
-        return React.cloneElement(node, {
-            style: [{ writingDirection: dir, textAlign: align }, existing],
-        });
-    } catch {
-        return node;
+function transformNode(node: any, direction: Direction): any {
+    if (!node || typeof node !== "object") return node;
+    let next = node;
+    if (typeof node.content === "string") {
+        const wrapped = wrapText(node.content, direction);
+        if (wrapped) next = { ...next, content: wrapped };
+    } else if (Array.isArray(node.content)) {
+        const content = transformNodes(node.content, direction);
+        if (content !== node.content) next = { ...next, content };
     }
+    if (Array.isArray(node.inContent)) {
+        const inContent = transformNodes(node.inContent, direction);
+        if (inContent !== node.inContent) next = { ...next, inContent };
+    }
+    return next;
 }
 
-function patchMessages(cleanup: (fn?: () => void) => void): void {
+function patchRows(cleanup: (fn?: () => void) => void): void {
     const finders = valenced.modules?.finders;
     const patcher = valenced.patcher;
     const withName = finders?.filters?.withName;
-    if (!finders || !patcher?.instead || !withName) return;
+    if (!finders?.getModules || !patcher?.after || !withName) return;
 
     const install = (mod: any) => {
-        if (!mod || !("default" in mod)) return;
+        const prototype = mod?.prototype;
+        if (!prototype || typeof prototype.generate !== "function") return;
         cleanup(
-            patcher.instead(mod, "default", (args: any[], original: any) => {
-                const result = Reflect.apply(original, mod, args);
-                const message = args?.[0]?.message;
-                const style = resolveStyle(getConfig(), messageText(message));
-                if (!style) return result;
-                return applyStyle(result, style.writingDirection, style.textAlign);
+            patcher.after(prototype, "generate", (row: any) => {
+                const cfg = getConfig();
+                if (!cfg.enabled || cfg.direction === "ltr") return row;
+                if (!row || row.type !== 1 || !row.message) return row;
+                const content = row.message.content;
+                if (!Array.isArray(content)) return row;
+                const next = transformNodes(content, cfg.direction);
+                if (next === content) return row;
+                return { ...row, message: { ...row.message, content: next } };
             })
         );
     };
 
-    cleanup(
-        finders.getModules(withName("createMessageContent"), install, {
-            cached: true,
-            returnNamespace: true,
-        })
-    );
+    cleanup(finders.getModules(withName("RowManager"), install, { cached: true }));
 }
 
 function SettingsComponent({ api: { jsonStorage: storage } }: any) {
@@ -128,7 +118,7 @@ function SettingsComponent({ api: { jsonStorage: storage } }: any) {
             const selected = storage.use?.((x: any) => x && key in x);
             if (selected && key in selected) return selected[key];
         } catch {
-            // fall through to normalized config
+            // fall through
         }
         return getConfig()[key];
     };
@@ -151,7 +141,7 @@ function SettingsComponent({ api: { jsonStorage: storage } }: any) {
                     jsx(TableSwitchRow, {
                         label: "Enable Arabic RTL Fix",
                         subLabel:
-                            "Arabic messages read right-to-left with correct punctuation and emoji placement.",
+                            "Arabic messages read right-to-left with correct punctuation and emoji order.",
                         value: read("enabled"),
                         onValueChange: (value: boolean) => setField({ enabled: value }),
                     }),
@@ -191,16 +181,6 @@ function SettingsComponent({ api: { jsonStorage: storage } }: any) {
                     ),
                 ],
             }),
-            jsxs(TableRadioGroup, {
-                title: "Alignment",
-                value: read("alignment"),
-                onChange: (next: Alignment) => setField({ alignment: next }),
-                children: [
-                    jsx(TableRadioRow, { label: "Auto", subLabel: "Right for Arabic", value: "auto" }, "auto"),
-                    jsx(TableRadioRow, { label: "Right", value: "right" }, "right"),
-                    jsx(TableRadioRow, { label: "Left", value: "left" }, "left"),
-                ],
-            }),
         ],
     });
 
@@ -216,9 +196,9 @@ export default plugin({
     start({ cleanup, jsonStorage }: any) {
         storageRef = jsonStorage;
         try {
-            patchMessages(cleanup);
+            patchRows(cleanup);
         } catch {
-            // never break the client if Discord internals change
+            // never break the client
         }
         jsonStorage
             .get?.()
