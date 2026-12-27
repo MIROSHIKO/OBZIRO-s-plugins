@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "com.miroshiko.liquidglass",
+  "name": "LiquidGlass",
+  "description": "True refractive Liquid Glass theme engine for Discord Mobile (Android 10+ & iOS) with frosted surfaces, specular edge rims, custom wallpapers, and live controls.",
+  "icon": "PaintPaletteIcon",
+  "author": "MIROSHIKO",
+  "contributors": [],
+  "version": "1.0.0",
+  "dependencies": {
+    "valenced.api": {
+      "version": ">=1 <2"
+    },
+    "discord": {
+      "version": "*"
+    }
+  },
+  "dist": {
+    "script": "index.js"
+  }
+}

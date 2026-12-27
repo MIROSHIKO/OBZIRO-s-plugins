@@ -2,6 +2,9 @@
   "name": "OBZIRO's Plugins",
   "description": "Clean, lightweight plugins for Valenced Mobile by MIROSHIKO.",
   "channels": {
+    "com.miroshiko.liquidglass": {
+      "latest": "1.0.0"
+    },
     "com.miroshiko.silentwipe": {
       "latest": "1.0.6"
     }
