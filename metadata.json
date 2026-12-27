@@ -1,0 +1,6 @@
+{
+  "name": "SilentWipe — Valanced Plugin Studio",
+  "description": "أداة تصميم ومحاكاة وتصدير إضافة SilentWipe لتطبيق Valanced/Vencord للحذف الصامت عبر التعديل التلقائي ثم الحذف مع قائمة إعدادات أنيقة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

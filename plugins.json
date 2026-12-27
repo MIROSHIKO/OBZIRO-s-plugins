@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "name": "Valanced Custom Plugins",
+  "description": "مستودع إضافات ديسكورد المعدل (Valanced / Vencord / Equicord) — أضف أي إضافة جديدة داخل مجلد plugins/ وأضف بياناتها هنا لتظهر تلقائياً.",
+  "branch": "main",
+  "updatedAt": "2026-12-27",
+  "plugins": [
+    {
+      "id": "silent-wipe",
+      "name": "SilentWipe",
+      "version": "1.0.0",
+      "description": "حذف صامت للرسائل عبر التعديل التلقائي إلى نص بديل (** **) ثم الحذف مع حماية Rate Limit وقائمة إعدادات أنيقة.",
+      "authors": ["Valanced User"],
+      "folder": "plugins/SilentWipe",
+      "entry": "plugins/SilentWipe/index.tsx",
+      "files": [
+        "plugins/SilentWipe/index.tsx",
+        "plugins/SilentWipe/SilentWipeMenu.tsx"
+      ],
+      "defaults": {
+        "placeholder": "** **",
+        "delayMs": 450,
+        "jitterEnabled": true,
+        "doublePass": false,
+        "bulkLimit": 5,
+        "bulkGapMs": 1100,
+        "menuAccent": "blurple"
+      },
+      "safety": {
+        "externalNetworkCalls": false,
+        "tokenAccess": false,
+        "ownMessagesOnly": true,
+        "handlesRateLimit429": true
+      },
+      "tags": ["privacy", "messages", "ui-menu"]
+    }
+  ]
+}
