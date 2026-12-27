@@ -3,7 +3,7 @@
   "description": "Clean, lightweight plugins for Valenced Mobile by MIROSHIKO.",
   "channels": {
     "com.miroshiko.silentwipe": {
-      "latest": "1.0.3"
+      "latest": "1.0.4"
     }
   }
 }

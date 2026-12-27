@@ -257,7 +257,7 @@ async function silentWipeMessage(
 }
 
 function getJsxRuntime() {
-    return valenced.react.jsxRuntime;
+    return valenced.react.ReactJSXRuntime;
 }
 
 function findActionSheet(element: any, ActionSheetComp: any): any {
@@ -396,7 +396,7 @@ function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStora
     const TableRowAssetIcon =
         valenced.components.TableRowAssetIcon?.default ?? valenced.components.TableRowAssetIcon;
     const { TableRowGroup, TableSwitchRow, TextInput, Button, Stack } = valenced.discord.design.Design;
-    const ScrollView = valenced.react.native?.ScrollView;
+    const ScrollView = valenced.react.ReactNative?.ScrollView;
 
     const read = <K extends keyof SilentWipeConfig>(key: K): SilentWipeConfig[K] => {
         try {
