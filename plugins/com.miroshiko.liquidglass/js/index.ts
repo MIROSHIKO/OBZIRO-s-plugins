@@ -57,10 +57,10 @@ interface GlassPreset {
 const DEFAULT_CONFIG: LiquidGlassConfig = {
     enabled: true,
     preset: "obsidian",
-    blurRadius: 24,
-    glassOpacity: 0.48,
-    rimIntensity: 0.24,
-    cornerRadius: 22,
+    blurRadius: 26,
+    glassOpacity: 0.4,
+    rimIntensity: 0.3,
+    cornerRadius: 24,
     glassSurfaces: true,
     refractiveSheen: true,
     wallpaperMode: "procedural",
@@ -466,14 +466,14 @@ function createProceduralBackdropUri(preset: GlassPreset, isLight: boolean): str
                 const dx = (nx - orb.cx) / orb.rx;
                 const dy = (ny - orb.cy) / orb.ry;
                 const d2 = dx * dx + dy * dy;
-                const weight = Math.exp(-d2 * 2.1) * orb.strength * (isLight ? 0.45 : 0.92);
+                const weight = Math.exp(-d2 * 1.9) * orb.strength * (isLight ? 0.5 : 1.05);
                 r += (orb.rgb[0] - r) * weight;
                 g += (orb.rgb[1] - g) * weight;
                 b += (orb.rgb[2] - b) * weight;
             }
 
             // Diagonal optical caustic streak
-            const diag = Math.exp(-Math.pow((nx * 0.7 + ny * 0.65 - 0.62) * 4.4, 2)) * (isLight ? 0.24 : 0.18);
+            const diag = Math.exp(-Math.pow((nx * 0.7 + ny * 0.65 - 0.62) * 4.4, 2)) * (isLight ? 0.26 : 0.22);
             r += (255 - r) * diag;
             g += (255 - g) * diag;
             b += (255 - b) * diag;
@@ -694,7 +694,7 @@ function patchColorTokens(cleanup: (fn: (() => void) | undefined) => void): void
 
                         if (ElevatedGlassSurfaces.has(name)) {
                             const baseHex = isLight ? preset.lightFloating : preset.darkFloating;
-                            const alpha = Math.min(0.88, cfg.glassOpacity + 0.14);
+                            const alpha = Math.min(0.72, 0.14 + cfg.glassOpacity * 0.6);
                             return hexWithAlpha(baseHex, alpha);
                         }
 
@@ -714,8 +714,8 @@ function patchColorTokens(cleanup: (fn: (() => void) | undefined) => void): void
                                           : preset.darkCard;
                                 const alpha =
                                     name === "CHAT_BACKGROUND" || name === "BACKGROUND_BASE_LOWEST"
-                                        ? Math.max(0.14, cfg.glassOpacity * 0.72)
-                                        : gradientDimming ?? cfg.glassOpacity;
+                                        ? Math.max(0.1, cfg.glassOpacity * 0.6)
+                                        : gradientDimming ?? 0.12 + cfg.glassOpacity * 0.55;
                                 return hexWithAlpha(baseHex, alpha);
                             }
                         }
@@ -763,7 +763,7 @@ function patchBackgrounds(
         const isLight = theme === "light";
         const preset = PRESETS[cfg.preset];
         const uri = getActiveWallpaperUri(cfg, isLight);
-        const weight = props?.mix ? 1 - cfg.glassOpacity : 1;
+        const weight = 0.92;
 
         const children: any[] = [
             jsx(Image, {
@@ -910,12 +910,13 @@ function patchLiquidGlassComponents(cleanup: (fn: (() => void) | undefined) => v
         const isLight = currentTheme() === "light";
         const preset = PRESETS[cfg.preset];
         const rimColor = hexWithAlpha(isLight ? "#ffffff" : "#e6f2ff", cfg.rimIntensity);
+        const specularColor = hexWithAlpha("#ffffff", Math.min(0.9, cfg.rimIntensity * 2.2));
         const radius = cfg.cornerRadius;
 
         if (type === Design.Card || type === Design.TableRowGroup) {
             const glassFill = hexWithAlpha(
                 isLight ? preset.lightCard : preset.darkCard,
-                Math.min(0.84, cfg.glassOpacity + 0.12)
+                Math.min(0.66, 0.12 + cfg.glassOpacity * 0.6)
             );
             args[1] = {
                 ...props,
@@ -927,6 +928,7 @@ function patchLiquidGlassComponents(cleanup: (fn: (() => void) | undefined) => v
                         borderCurve: "continuous",
                         borderWidth: 1,
                         borderColor: rimColor,
+                        borderTopColor: specularColor,
                         ...(type === Design.Card ? { overflow: "hidden" } : {}),
                     },
                 ],
@@ -934,13 +936,13 @@ function patchLiquidGlassComponents(cleanup: (fn: (() => void) | undefined) => v
         } else if (type === Design.ActionSheet || type === Design.BottomSheet) {
             const sheetFill = hexWithAlpha(
                 isLight ? preset.lightFloating : preset.darkFloating,
-                Math.min(0.90, cfg.glassOpacity + 0.22)
+                Math.min(0.82, 0.2 + cfg.glassOpacity * 0.6)
             );
             args[1] = {
                 ...props,
                 showGradient: true,
                 borderGradient: preset.borderGradient,
-                backdropOpacity: 0.42,
+                backdropOpacity: 0.55,
                 backgroundStyles: [
                     props.backgroundStyles,
                     {
@@ -958,7 +960,7 @@ function patchLiquidGlassComponents(cleanup: (fn: (() => void) | undefined) => v
         } else if (type === Design.TextInput || type === Design.TextField) {
             const inputFill = hexWithAlpha(
                 isLight ? preset.lightFloating : preset.darkFloating,
-                Math.min(0.86, cfg.glassOpacity + 0.16)
+                Math.min(0.7, 0.16 + cfg.glassOpacity * 0.6)
             );
             args[1] = {
                 ...props,
@@ -970,6 +972,7 @@ function patchLiquidGlassComponents(cleanup: (fn: (() => void) | undefined) => v
                         borderCurve: "continuous",
                         borderWidth: 1,
                         borderColor: rimColor,
+                        borderTopColor: specularColor,
                     },
                 ],
             };

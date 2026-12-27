@@ -44,7 +44,7 @@ export interface GlassPreset {
 }
 
 export const LIQUIDGLASS_PLUGIN_ID = "com.miroshiko.liquidglass";
-export const LIQUIDGLASS_VERSION = "1.0.0";
+export const LIQUIDGLASS_VERSION = "1.0.1";
 export const LIVE_REPO_INDEX_URL =
   "https://raw.githubusercontent.com/MIROSHIKO/OBZIRO-s-plugins/gh-pages/index.json";
 export const DEFAULT_GITHUB_REPO = "https://github.com/MIROSHIKO/OBZIRO-s-plugins";
@@ -52,10 +52,10 @@ export const DEFAULT_GITHUB_REPO = "https://github.com/MIROSHIKO/OBZIRO-s-plugin
 export const DEFAULT_GLASS_SETTINGS: LiquidGlassSettings = {
   enabled: true,
   preset: "obsidian",
-  blurRadius: 24,
-  glassOpacity: 0.48,
-  rimIntensity: 0.24,
-  cornerRadius: 22,
+  blurRadius: 26,
+  glassOpacity: 0.4,
+  rimIntensity: 0.3,
+  cornerRadius: 24,
   glassSurfaces: true,
   refractiveSheen: true,
   wallpaperMode: "procedural",
@@ -269,12 +269,12 @@ export function computeGlassPreviewTokens(
 
   return {
     backdropColor: surfaceBase,
-    chatSurface: hexToRgba(surfaceBase, Math.max(0.14, settings.glassOpacity * 0.72)),
-    primarySurface: hexToRgba(cardBase, settings.glassOpacity),
-    cardFill: hexToRgba(cardBase, Math.min(0.84, settings.glassOpacity + 0.12)),
-    floatingFill: hexToRgba(floatingBase, Math.min(0.88, settings.glassOpacity + 0.14)),
-    sheetFill: hexToRgba(floatingBase, Math.min(0.9, settings.glassOpacity + 0.22)),
-    inputFill: hexToRgba(floatingBase, Math.min(0.86, settings.glassOpacity + 0.16)),
+    chatSurface: hexToRgba(surfaceBase, Math.max(0.1, settings.glassOpacity * 0.6)),
+    primarySurface: hexToRgba(cardBase, 0.12 + settings.glassOpacity * 0.55),
+    cardFill: hexToRgba(cardBase, Math.min(0.66, 0.12 + settings.glassOpacity * 0.6)),
+    floatingFill: hexToRgba(floatingBase, Math.min(0.72, 0.14 + settings.glassOpacity * 0.6)),
+    sheetFill: hexToRgba(floatingBase, Math.min(0.82, 0.2 + settings.glassOpacity * 0.6)),
+    inputFill: hexToRgba(floatingBase, Math.min(0.7, 0.16 + settings.glassOpacity * 0.6)),
     rimColor: hexToRgba(rimBase, settings.rimIntensity),
     strongRimColor: hexToRgba(rimBase, Math.min(0.65, settings.rimIntensity * 1.4)),
     textNormal: isLight ? "#0b1220" : "#f4f8ff",
@@ -380,13 +380,13 @@ export function createProceduralBackdropDataUri(
       for (const orb of preset.orbs) {
         const dx = (nx - orb.cx) / orb.rx;
         const dy = (ny - orb.cy) / orb.ry;
-        const weight = Math.exp(-(dx * dx + dy * dy) * 2.1) * orb.strength * (isLight ? 0.45 : 0.92);
+        const weight = Math.exp(-(dx * dx + dy * dy) * 1.9) * orb.strength * (isLight ? 0.5 : 1.05);
         r += (orb.rgb[0] - r) * weight;
         g += (orb.rgb[1] - g) * weight;
         b += (orb.rgb[2] - b) * weight;
       }
 
-      const diag = Math.exp(-Math.pow((nx * 0.7 + ny * 0.65 - 0.62) * 4.4, 2)) * (isLight ? 0.24 : 0.18);
+      const diag = Math.exp(-Math.pow((nx * 0.7 + ny * 0.65 - 0.62) * 4.4, 2)) * (isLight ? 0.26 : 0.22);
       r += (255 - r) * diag;
       g += (255 - g) * diag;
       b += (255 - b) * diag;

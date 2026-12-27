@@ -1,6 +1,6 @@
 {
-  "name": "SilentWipe — Valanced Plugin Studio",
-  "description": "أداة تصميم ومحاكاة وتصدير إضافة SilentWipe لتطبيق Valanced/Vencord للحذف الصامت عبر التعديل التلقائي ثم الحذف مع قائمة إعدادات أنيقة.",
+  "name": "LiquidGlass — Valenced Plugin Studio",
+  "description": "أداة معاينة وتخصيص وتصدير إضافة LiquidGlass لـ Valenced Mobile: زجاج سائل حقيقي بخلفية ضبابية متدرجة وحواف لامعة، متوافق مع أندرويد 10+.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
