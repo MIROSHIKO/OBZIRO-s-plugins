@@ -14,7 +14,6 @@ import {
   generateSettingsJson,
   getEligibleBulkIds,
   parseGithubRepoInput,
-  parseSilentEditAttachments,
   sanitizeSettings,
   validatePlaceholder,
   type SimMessage,
@@ -108,7 +107,7 @@ test("getEligibleBulkIds returns only own unpinned idle messages newest-first", 
   assert.deepEqual(limited, ["m4"]);
 });
 
-test("overwrite vs cache logger modes and SilentEdit nonce replacement work accurately", () => {
+test("overwrite vs cache logger modes and Loki nonce edit before delete work accurately", () => {
   const nonceReplaced = applySilentEdit(
     sampleMessages[3],
     "** **",
@@ -146,25 +145,10 @@ test("overwrite vs cache logger modes and SilentEdit nonce replacement work accu
   assert.equal(directDelete.originalExposed, true);
 });
 
-test("Loki-vtx SilentEdit attachment parser and payload builder preserve reply metadata and flags", () => {
-  const parsed = parseSilentEditAttachments(
-    "Updated caption .filename uploads/folder/photo.png .filename clips/demo.mp4"
-  );
-  assert.equal(parsed.content, "Updated caption");
-  assert.equal(parsed.attachments?.length, 2);
-  assert.deepEqual(parsed.attachments?.[0], {
-    id: "0",
-    filename: "photo.png",
-    uploaded_filename: "uploads/folder/photo.png",
-  });
-
-  // Enforces max 10 attachments like Loki-vtx
-  const many = Array.from({ length: 12 }, (_, i) => `.filename a/f${i}.png`).join(" ");
-  assert.equal(parseSilentEditAttachments(many).attachments?.length, 10);
-
+test("buildSilentEditPayload preserves reply metadata and flags during Loki wipe pass", () => {
   const payload = buildSilentEditPayload({
     messageId: "123456789",
-    rawText: "New text .filename img/shot.webp",
+    content: "** **",
     flags: 4096,
     messageReference: {
       message_id: "111",
@@ -174,10 +158,9 @@ test("Loki-vtx SilentEdit attachment parser and payload builder preserve reply m
     repliedUserId: "999",
     mentionIds: ["999"],
     preserveReplyAndFlags: true,
-    parseFilenameAttachments: true,
   });
 
-  assert.equal(payload.content, "New text");
+  assert.equal(payload.content, "** **");
   assert.equal(payload.nonce, "123456789");
   assert.equal(payload.flags, 4096);
   assert.equal(payload.mobile_network_type, "wifi");
@@ -192,26 +175,29 @@ test("Loki-vtx SilentEdit attachment parser and payload builder preserve reply m
   });
 });
 
-test("code generators emit hardened Valenced Mobile plugin code with Loki-vtx SilentEdit", () => {
+test("code generators emit SilentWipe-only plugin code without standalone Silent Edit UI", () => {
   const custom = sanitizeSettings({
     placeholder: "·",
     delayMs: 900,
     doublePass: true,
-    overrideNativeEdit: true,
+    replaceDefaultDelete: true,
     hotkey: "Alt+D",
     menuAccent: "emerald",
   });
   const indexTs = generatePluginIndexTsx(custom);
   assert.ok(indexTs.includes('editMethod: "nonce"'));
-  assert.ok(indexTs.includes("overrideNativeEdit: true"));
-  assert.ok(indexTs.includes("executeSilentEdit"));
+  assert.ok(indexTs.includes("replaceDefaultDelete: true"));
+  assert.ok(indexTs.includes("performLokiNonceEdit"));
   assert.ok(indexTs.includes("buildSilentEditBody"));
-  assert.ok(indexTs.includes("parseAttachments"));
   assert.ok(indexTs.includes("sendMessageWithNonce"));
   assert.ok(indexTs.includes('placeholder: "·"'));
   assert.ok(indexTs.includes("delayMs: 900"));
   assert.ok(indexTs.includes("doublePass: true"));
   assert.ok(indexTs.includes("#16a34a"));
+  // Ensures standalone Silent Edit UI / hooks were removed
+  assert.equal(indexTs.includes("overrideNativeEdit"), false);
+  assert.equal(indexTs.includes("showSilentEditButton"), false);
+  assert.equal(indexTs.includes("parseAttachments"), false);
   // Hardened safety invariants & no desktop Vencord imports
   assert.ok(indexTs.includes("retry_after"));
   assert.ok(indexTs.includes("isEditableUserMessage"));
@@ -223,16 +209,17 @@ test("code generators emit hardened Valenced Mobile plugin code with Loki-vtx Si
 
   const json = JSON.parse(generateSettingsJson(custom));
   assert.equal(json.config.editMethod, "nonce");
-  assert.equal(json.config.overrideNativeEdit, true);
+  assert.equal(json.config.replaceDefaultDelete, true);
   assert.equal(json.config.placeholder, "·");
   assert.equal(json.config.delayMs, 900);
   assert.equal(json.config.doublePass, true);
 });
 
-test("sanitizeSettings falls back safely for invalid placeholder", () => {
+test("sanitizeSettings falls back safely for invalid placeholder and defaults replaceDefaultDelete true", () => {
   const sanitized = sanitizeSettings({ placeholder: "   ", delayMs: -50 });
   assert.equal(sanitized.placeholder, DEFAULT_SETTINGS.placeholder);
   assert.equal(sanitized.delayMs, 80);
+  assert.equal(DEFAULT_SETTINGS.replaceDefaultDelete, true);
 });
 
 test("parseGithubRepoInput and Valenced Mobile manifest/readme generators build valid URLs", () => {
@@ -255,7 +242,7 @@ test("parseGithubRepoInput and Valenced Mobile manifest/readme generators build 
   );
   assert.equal(manifest.format, 1);
   assert.equal(manifest.id, "com.miroshiko.silentwipe");
-  assert.equal(manifest.version, "1.0.5");
+  assert.equal(manifest.version, "1.0.6");
   assert.equal(manifest.author, "MIROSHIKO");
   assert.deepEqual(manifest.contributors, ["Loki-vtx"]);
   assert.equal(manifest.dependencies["valenced.api"].version, ">=1 <2");
@@ -268,5 +255,4 @@ test("parseGithubRepoInput and Valenced Mobile manifest/readme generators build 
   const readme = generateRepoReadmeMd(DEFAULT_SETTINGS, "MIROSHIKO/OBZIRO-s-plugins");
   assert.ok(readme.includes("https://miroshiko.github.io/OBZIRO-s-plugins/"));
   assert.ok(readme.includes("valenced-plugin-template"));
-  assert.ok(readme.includes("dev.loki-vtx.SilentEdit"));
 });

@@ -107,7 +107,7 @@ export function FloatingMenuModal({
               <p className="truncate text-xs text-[#8f96a8]">
                 <span>
                   {settings.editMethod === "nonce"
-                    ? "SilentEdit (Nonce) ← حذف"
+                    ? "نظام Loki (Nonce) ← حذف"
                     : "تعديل PATCH ← حذف"}
                 </span>
                 <span className="mx-1.5" aria-hidden="true">·</span>
@@ -146,7 +146,7 @@ export function FloatingMenuModal({
                     : "text-[#8f96a8] hover:text-white"
                 }`}
               >
-                SilentEdit (Nonce)
+                نظام Loki (Nonce)
               </button>
               <button
                 type="button"
@@ -250,11 +250,11 @@ export function FloatingMenuModal({
 
             <div className="mt-2 divide-y divide-white/6">
               <ToggleSwitch
-                id="modal-override-native"
-                checked={settings.overrideNativeEdit}
-                onChange={(v) => onUpdateSettings({ overrideNativeEdit: v })}
-                label="استبدال التعديل الأصلي بـ SilentEdit"
-                description="يجعل Edit الافتراضي يحفظ الردود ويستبدل بـ nonce دون (edited)."
+                id="modal-replace-delete"
+                checked={settings.replaceDefaultDelete}
+                onChange={(v) => onUpdateSettings({ replaceDefaultDelete: v })}
+                label="استبدال زر الحذف الافتراضي"
+                description="ينفّذ التعديل ثم الحذف تلقائياً عند الضغط على Delete."
                 accentHex={accent.hex}
               />
               <ToggleSwitch

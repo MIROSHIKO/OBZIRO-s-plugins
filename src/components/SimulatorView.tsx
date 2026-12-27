@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   Copy,
   CornerUpLeft,
   Eraser,
   Hash,
-  Paperclip,
-  Pencil,
   Pin,
   RotateCcw,
   Send,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
-  X,
 } from "lucide-react";
 import {
   ACCENT_TOKENS,
@@ -42,8 +38,6 @@ interface SimulatorViewProps {
   onLoggerModeChange: (mode: LoggerMode) => void;
   onSendMessage: (content: string) => void;
   onSilentWipe: (messageId: string) => void;
-  onSilentEditOnly: (messageId: string) => void;
-  onInteractiveSilentEdit: (messageId: string, nextText: string) => void;
   onNormalDelete: (messageId: string) => void;
   onRunBulkWipe: (count: number) => void;
   onResetDemo: () => void;
@@ -62,8 +56,6 @@ export function SimulatorView({
   onLoggerModeChange,
   onSendMessage,
   onSilentWipe,
-  onSilentEditOnly,
-  onInteractiveSilentEdit,
   onNormalDelete,
   onRunBulkWipe,
   onResetDemo,
@@ -73,23 +65,8 @@ export function SimulatorView({
 }: SimulatorViewProps) {
   const [composer, setComposer] = useState("");
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState("");
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const accent = ACCENT_TOKENS[settings.menuAccent];
-
-  const startInlineSilentEdit = (msg: SimMessage) => {
-    setEditingId(msg.id);
-    setEditDraft(msg.content);
-  };
-
-  const commitInlineSilentEdit = (messageId: string) => {
-    const trimmed = editDraft.trim();
-    if (!trimmed) return;
-    onInteractiveSilentEdit(messageId, trimmed);
-    setEditingId(null);
-    setEditDraft("");
-  };
 
   useEffect(() => {
     const close = () => setContextMenu(null);
@@ -138,7 +115,7 @@ export function SimulatorView({
           <p className="mt-1.5 text-sm text-[#9ca3b5]">
             <span>
               {settings.editMethod === "nonce"
-                ? "الوضع: SilentEdit (nonce) ← حذف تلقائي"
+                ? "الوضع: تعديل Loki (nonce) ← حذف تلقائي"
                 : "الوضع: تعديل PATCH ← حذف تلقائي"}
             </span>
             <span className="mx-1.5" aria-hidden="true">·</span>
@@ -276,108 +253,30 @@ export function SimulatorView({
                           )}
                         </div>
 
-                        {editingId === msg.id ? (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              commitInlineSilentEdit(msg.id);
-                            }}
-                            className="mt-2 space-y-2 rounded-lg border border-white/12 bg-[#12151c] p-2.5"
+                        {msg.content && (
+                          <p
+                            className={`mt-1 break-words text-sm leading-relaxed ${
+                              msg.edited ? "font-mono text-[#c5cad6]" : "text-[#d9dde8]"
+                            }`}
                           >
-                            <label htmlFor={`silent-edit-input-${msg.id}`} className="sr-only">
-                              نص التعديل السري
-                            </label>
-                            <input
-                              id={`silent-edit-input-${msg.id}`}
-                              type="text"
-                              autoFocus
-                              value={editDraft}
-                              onChange={(e) => setEditDraft(e.target.value)}
-                              placeholder="اكتب النص الجديد (يدعم .filename path/file.png)..."
-                              className="w-full rounded-md border border-white/10 bg-[#0e1015] px-3 py-1.5 text-sm text-white placeholder-[#5c6375] focus:border-white/25 focus:outline-none"
-                            />
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8f96a8]">
-                              <span>
-                                وضع SilentEdit:{" "}
-                                <span className="font-mono text-[#c5cad6]">
-                                  {settings.editMethod === "nonce" ? "nonce = ID (بدون علامة تعديل)" : "PATCH"}
-                                </span>
+                            {msg.content === "\u200b" ? (
+                              <span className="italic text-[#7d8597]">
+                                [رسالة غير مرئية — U+200B]
                               </span>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingId(null);
-                                    setEditDraft("");
-                                  }}
-                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-[11px] text-[#c5cad6] hover:bg-white/5 hover:text-white"
-                                >
-                                  <X className="h-3 w-3" />
-                                  إلغاء
-                                </button>
-                                <button
-                                  type="submit"
-                                  disabled={!editDraft.trim()}
-                                  style={editDraft.trim() ? { backgroundColor: accent.hex } : undefined}
-                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-[#6f778a]"
-                                >
-                                  <Check className="h-3 w-3" />
-                                  حفظ التعديل السري
-                                </button>
-                              </div>
-                            </div>
-                          </form>
-                        ) : (
-                          <>
-                            {msg.content && (
-                              <p
-                                className={`mt-1 break-words text-sm leading-relaxed ${
-                                  msg.edited ? "font-mono text-[#c5cad6]" : "text-[#d9dde8]"
-                                }`}
-                              >
-                                {msg.content === "\u200b" ? (
-                                  <span className="italic text-[#7d8597]">
-                                    [رسالة غير مرئية — U+200B]
-                                  </span>
-                                ) : (
-                                  msg.content
-                                )}
-                              </p>
+                            ) : (
+                              msg.content
                             )}
-                            {msg.attachments && msg.attachments.length > 0 && (
-                              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                {msg.attachments.map((att) => (
-                                  <span
-                                    key={att.id}
-                                    dir="ltr"
-                                    className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#12151c] px-2 py-0.5 font-mono text-[11px] text-[#a5b4fc]"
-                                  >
-                                    <Paperclip className="h-3 w-3" />
-                                    {att.filename}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </>
+                          </p>
                         )}
 
-                        {msg.isOwn && !isBusy && editingId !== msg.id && settings.showPopoverButton && (
+                        {msg.isOwn && !isBusy && settings.showPopoverButton && (
                           <div className="mt-2.5 inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#12151c] p-0.5 shadow-lg transition-opacity duration-150 sm:absolute sm:top-2 sm:left-3 sm:z-10 sm:mt-0 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                            <button
-                              type="button"
-                              onClick={() => startInlineSilentEdit(msg)}
-                              aria-label={`تعديل سري لرسالة: ${msg.content.slice(0, 24)}`}
-                              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[#d7dce8] whitespace-nowrap transition-colors hover:bg-white/10 hover:text-white"
-                            >
-                              <Pencil className="h-3 w-3" />
-                              تعديل سري
-                            </button>
                             <button
                               type="button"
                               onClick={() => onSilentWipe(msg.id)}
                               aria-label={`حذف صامت لرسالة: ${msg.content.slice(0, 24)}`}
                               style={{ color: "#ffffff", backgroundColor: accent.hex }}
-                              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium whitespace-nowrap transition-opacity hover:opacity-90"
+                              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-[11px] font-medium whitespace-nowrap transition-opacity hover:opacity-90"
                             >
                               <Eraser className="h-3 w-3" />
                               حذف صامت
@@ -401,8 +300,8 @@ export function SimulatorView({
                               <span>
                                 {msg.phase === "editing" &&
                                   (settings.editMethod === "nonce"
-                                    ? "الخطوة 1: استبدال SilentEdit بـ nonce..."
-                                    : "الخطوة 1: جارٍ التعديل الصامت...")}
+                                    ? "الخطوة 1: تعديل Loki بـ nonce وحذف الأصل..."
+                                    : "الخطوة 1: تعديل السيرفر عبر PATCH...")}
                                 {msg.phase === "editing_pass2" && "الخطوة 2: الاستبدال المزدوج..."}
                                 {msg.phase === "deleting" && "الخطوة الأخيرة: حذف الأصل والبديل تلقائياً..."}
                               </span>
@@ -623,33 +522,6 @@ export function SimulatorView({
           >
             <span>حذف صامت (تعديل ← حذف)</span>
             <Eraser className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              startInlineSilentEdit(targetContextMessage);
-              setContextMenu(null);
-            }}
-            className="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-xs text-[#d7dce8] transition-colors hover:bg-white/10 hover:text-white"
-          >
-            <span>تعديل سري (Silent Edit)</span>
-            <Pencil className="h-3.5 w-3.5 text-[#8f96a8]" />
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onSilentEditOnly(targetContextMessage.id);
-              setContextMenu(null);
-            }}
-            className="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-xs text-[#d7dce8] transition-colors hover:bg-white/10 hover:text-white"
-          >
-            <span>استبدال سريع بالنص البديل</span>
-            <span className="font-mono text-[10px] text-[#8f96a8]">
-              {formatPlaceholderDisplay(settings.placeholder)}
-            </span>
           </button>
 
           <button

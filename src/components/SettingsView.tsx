@@ -103,7 +103,7 @@ export function SettingsView({
             مسار التحويل الحالي
           </h2>
           <span className="text-xs text-[#8f96a8] tabular-nums">
-            {settings.editMethod === "nonce" ? "SilentEdit (Nonce)" : "تعديل PATCH"} ·{" "}
+            {settings.editMethod === "nonce" ? "نظام Loki (Nonce)" : "تعديل PATCH"} ·{" "}
             {settings.doublePass ? "تعديل مزدوج" : "تعديل واحد"} ·{" "}
             <span className="font-mono">{settings.delayMs}ms</span>
             {settings.jitterEnabled ? ` + حتى ${settings.jitterMs}ms` : ""}
@@ -147,14 +147,14 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Method: SilentEdit Nonce vs Classic PATCH */}
+      {/* Method: Loki Nonce vs Classic PATCH */}
       <section aria-labelledby="method-section" className="space-y-3">
         <div className="border-b border-white/8 pb-2.5">
           <h2 id="method-section" className="text-base font-semibold text-white">
-            طريقة الاستبدال (SilentEdit)
+            طريقة التعديل قبل الحذف
           </h2>
           <p className="mt-1 text-xs text-[#8f96a8]">
-            الوضع الافتراضي يدمج خدعة <span className="font-mono text-[#c5cad6]">nonce = message.id</span> من SilentEdit مع الحذف التلقائي للأصل والبديل.
+            عند حذف الرسالة، يمكنك استخدام نظام <span className="font-mono text-[#c5cad6]">Loki (nonce)</span> أو التعديل المباشر <span className="font-mono text-[#c5cad6]">PATCH</span> لتغيير نص الرسالة على السيرفر قبل الحذف.
           </p>
         </div>
 
@@ -174,10 +174,10 @@ export function SettingsView({
             }`}
           >
             <div className="text-sm font-semibold">
-              SilentEdit بالـ Nonce (الافتراضي)
+              نظام Loki بالـ Nonce (الافتراضي)
             </div>
             <p className="mt-1 text-xs leading-relaxed text-[#9ca3b5]">
-              يرسل النص البديل بنفس <span className="font-mono">nonce</span> الخاص بالرسالة الأصلية لتبديلها محلياً بدون علامة <span className="font-mono">(edited)</span> أو حدث <span className="font-mono">MESSAGE_UPDATE</span>، ثم يحذف الأصل والبديل.
+              ينفذ استبدال <span className="font-mono">Loki</span> (<span className="font-mono">POST</span> بـ <span className="font-mono">nonce = ID</span> + حذف الأصل فوراً) ثم ينتظر المهلة ويحذف البديل. لا يطلق <span className="font-mono">MESSAGE_UPDATE</span>.
             </p>
           </button>
 
@@ -195,28 +195,20 @@ export function SettingsView({
                 : "border-white/10 bg-[#12151c] text-[#aeb4c4] hover:border-white/20 hover:text-white"
             }`}
           >
-            <div className="text-sm font-semibold">تعديل تقليدي (PATCH)</div>
+            <div className="text-sm font-semibold">تعديل السيرفر (PATCH)</div>
             <p className="mt-1 text-xs leading-relaxed text-[#9ca3b5]">
-              يعدّل الرسالة مباشرةً إلى النص البديل ثم يحذفها. يُطلق حدث تعديل ويظهر <span className="font-mono">(edited)</span>، لكنه يغطي اللوجرات التي تستبدل النص فقط.
+              يعدّل محتوى الرسالة الأصلية على السيرفر إلى النص البديل ثم يحذفها، فتظهر رسالة فارغة عند حدث الحذف في اللوجات.
             </p>
           </button>
         </div>
 
         <div className="divide-y divide-white/8 rounded-xl border border-white/8 bg-[#12151c] px-4">
           <ToggleSwitch
-            id="toggle-override-native-edit"
-            checked={settings.overrideNativeEdit}
-            onChange={(v) => onUpdate({ overrideNativeEdit: v })}
-            label="استبدال التعديل الأصلي (Inject Original Edit)"
-            description="يجعل زر التعديل الافتراضي في ديسكورد ينفذ SilentEdit تلقائياً (من نظام dev.loki-vtx.SilentEdit)."
-            accentHex={accent.hex}
-          />
-          <ToggleSwitch
-            id="toggle-silent-edit-button"
-            checked={settings.showSilentEditButton}
-            onChange={(v) => onUpdate({ showSilentEditButton: v })}
-            label="إظهار زر Silent Edit بجانب زر Edit"
-            description="عند إيقاف الاستبدال التلقائي، يضيف زر Silent Edit لفتح محرر ديسكورد وإرسال التعديل سراً."
+            id="toggle-replace-default-delete"
+            checked={settings.replaceDefaultDelete}
+            onChange={(v) => onUpdate({ replaceDefaultDelete: v })}
+            label="استبدال زر الحذف الافتراضي تلقائياً"
+            description="يجعل زر Delete Message العادي في ديسكورد ينفذ التعديل ثم الحذف تلقائياً."
             accentHex={accent.hex}
           />
           <ToggleSwitch
@@ -225,14 +217,6 @@ export function SettingsView({
             onChange={(v) => onUpdate({ preserveReplyAndFlags: v })}
             label="حفظ الردود والمنشن والـ Flags"
             description="يجلب الرسالة الأصلية قبل الاستبدال للحفاظ على message_reference وallowed_mentions وflags."
-            accentHex={accent.hex}
-          />
-          <ToggleSwitch
-            id="toggle-parse-filename"
-            checked={settings.parseFilenameAttachments}
-            onChange={(v) => onUpdate({ parseFilenameAttachments: v })}
-            label="دعم المرفقات بصيغة .filename"
-            description="يحوّل صيغة .filename <path> داخل التعديل السري إلى مرفقات (حتى 10 ملفات)."
             accentHex={accent.hex}
           />
         </div>
