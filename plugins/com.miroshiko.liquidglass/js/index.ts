@@ -14,7 +14,14 @@
  *   TextInput, FloatingActionButton) for continuous glass rims without layout lag.
  */
 
-type GlassPresetId = "obsidian" | "crystal" | "prism" | "emerald" | "amber";
+type GlassPresetId =
+    | "obsidian"
+    | "crystal"
+    | "prism"
+    | "emerald"
+    | "amber"
+    | "onyx"
+    | "midnight";
 
 interface LiquidGlassConfig {
     enabled: boolean;
@@ -22,9 +29,11 @@ interface LiquidGlassConfig {
     blurRadius: number;
     glassOpacity: number;
     rimIntensity: number;
+    backgroundDim: number;
     cornerRadius: number;
     glassSurfaces: boolean;
     refractiveSheen: boolean;
+    batterySaver: boolean;
     wallpaperMode: "procedural" | "url";
     customWallpaperUrl: string;
 }
@@ -60,9 +69,11 @@ const DEFAULT_CONFIG: LiquidGlassConfig = {
     blurRadius: 26,
     glassOpacity: 0.4,
     rimIntensity: 0.3,
+    backgroundDim: 0.15,
     cornerRadius: 24,
     glassSurfaces: true,
     refractiveSheen: true,
+    batterySaver: false,
     wallpaperMode: "procedural",
     customWallpaperUrl: "",
 };
@@ -172,6 +183,48 @@ const PRESETS: Record<GlassPresetId, GlassPreset> = {
         borderGradient: ["#fde68a", "#fb7185"],
         causticTop: "rgba(253, 224, 138, 0.16)",
         causticBottom: "rgba(251, 113, 133, 0.13)",
+    },
+    onyx: {
+        id: "onyx",
+        name: "Onyx Noir",
+        subtitle: "Pitch-black glass with champagne-gold luxury refraction",
+        baseRgb: [6, 6, 8],
+        orbs: [
+            { cx: 0.20, cy: 0.16, rx: 0.55, ry: 0.34, rgb: [212, 175, 110], strength: 0.50 },
+            { cx: 0.82, cy: 0.50, rx: 0.50, ry: 0.36, rgb: [120, 90, 45], strength: 0.40 },
+            { cx: 0.40, cy: 0.86, rx: 0.60, ry: 0.34, rgb: [72, 72, 82], strength: 0.35 },
+        ],
+        darkSurface: "#08080a",
+        darkCard: "#101013",
+        darkFloating: "#16161b",
+        lightSurface: "#faf8f3",
+        lightCard: "#fffdf8",
+        lightFloating: "#ffffff",
+        accentHex: "#d4af6e",
+        borderGradient: ["#f2dca6", "#b8924f"],
+        causticTop: "rgba(212, 175, 110, 0.14)",
+        causticBottom: "rgba(120, 90, 45, 0.12)",
+    },
+    midnight: {
+        id: "midnight",
+        name: "Midnight Royale",
+        subtitle: "Deep royal navy with silver and sapphire highlights",
+        baseRgb: [5, 7, 14],
+        orbs: [
+            { cx: 0.18, cy: 0.18, rx: 0.56, ry: 0.34, rgb: [60, 90, 200], strength: 0.55 },
+            { cx: 0.84, cy: 0.46, rx: 0.52, ry: 0.36, rgb: [180, 190, 210], strength: 0.35 },
+            { cx: 0.34, cy: 0.86, rx: 0.60, ry: 0.36, rgb: [40, 60, 140], strength: 0.45 },
+        ],
+        darkSurface: "#070a12",
+        darkCard: "#0e1420",
+        darkFloating: "#131b2b",
+        lightSurface: "#f2f5fb",
+        lightCard: "#fbfcff",
+        lightFloating: "#ffffff",
+        accentHex: "#7aa2ff",
+        borderGradient: ["#c7d6ff", "#5b7cfa"],
+        causticTop: "rgba(160, 185, 255, 0.15)",
+        causticBottom: "rgba(60, 90, 200, 0.12)",
     },
 };
 
@@ -298,9 +351,11 @@ function normalizeConfig(raw?: Partial<LiquidGlassConfig>): LiquidGlassConfig {
         blurRadius: Math.round(clamp(Number(src.blurRadius ?? DEFAULT_CONFIG.blurRadius), 0, 40)),
         glassOpacity: clamp(Number(src.glassOpacity ?? DEFAULT_CONFIG.glassOpacity), 0.18, 0.85),
         rimIntensity: clamp(Number(src.rimIntensity ?? DEFAULT_CONFIG.rimIntensity), 0.04, 0.55),
+        backgroundDim: clamp(Number(src.backgroundDim ?? DEFAULT_CONFIG.backgroundDim), 0, 0.8),
         cornerRadius: Math.round(clamp(Number(src.cornerRadius ?? DEFAULT_CONFIG.cornerRadius), 8, 30)),
         glassSurfaces: src.glassSurfaces !== false,
         refractiveSheen: src.refractiveSheen !== false,
+        batterySaver: src.batterySaver === true,
         wallpaperMode: src.wallpaperMode === "url" ? "url" : "procedural",
         customWallpaperUrl:
             typeof src.customWallpaperUrl === "string" ? src.customWallpaperUrl.trim() : "",
@@ -783,7 +838,7 @@ function patchBackgrounds(
                 onError: () => {
                     if (!imageFailed) setImageFailed(true);
                 },
-                blurRadius: cfg.blurRadius,
+                blurRadius: cfg.batterySaver ? Math.min(cfg.blurRadius, 8) : cfg.blurRadius,
                 resizeMode: "cover",
                 style: {
                     position: "absolute",
@@ -796,7 +851,23 @@ function patchBackgrounds(
             }),
         ];
 
-        if (cfg.refractiveSheen) {
+        if (cfg.backgroundDim > 0.01) {
+            children.push(
+                jsx(View, {
+                    pointerEvents: "none",
+                    style: {
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width,
+                        height,
+                        backgroundColor: `rgba(0, 0, 0, ${clamp(cfg.backgroundDim, 0, 0.8)})`,
+                    },
+                })
+            );
+        }
+
+        if (cfg.refractiveSheen && !cfg.batterySaver) {
             children.push(
                 jsx(View, {
                     pointerEvents: "none",
@@ -928,27 +999,9 @@ function patchLiquidGlassComponents(cleanup: (fn: (() => void) | undefined) => v
         const specularColor = hexWithAlpha("#ffffff", Math.min(0.9, cfg.rimIntensity * 2.2));
         const radius = cfg.cornerRadius;
 
-        if (type === Design.Card || type === Design.TableRowGroup) {
-            const glassFill = hexWithAlpha(
-                isLight ? preset.lightCard : preset.darkCard,
-                Math.min(0.66, 0.12 + cfg.glassOpacity * 0.6)
-            );
-            args[1] = {
-                ...props,
-                style: [
-                    props.style,
-                    {
-                        backgroundColor: glassFill,
-                        borderRadius: radius,
-                        borderCurve: "continuous",
-                        borderWidth: 1,
-                        borderColor: rimColor,
-                        borderTopColor: specularColor,
-                        ...(type === Design.Card ? { overflow: "hidden" } : {}),
-                    },
-                ],
-            };
-        } else if (type === Design.ActionSheet || type === Design.BottomSheet) {
+        // Card/TableRowGroup are intentionally left untouched: forcing borders and
+        // radii onto Discord's grouped rows breaks their shared layout.
+        if (type === Design.ActionSheet || type === Design.BottomSheet) {
             const sheetFill = hexWithAlpha(
                 isLight ? preset.lightFloating : preset.darkFloating,
                 Math.min(0.82, 0.2 + cfg.glassOpacity * 0.6)
@@ -1056,9 +1109,11 @@ function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStora
     const blurRadius = read("blurRadius");
     const glassOpacity = read("glassOpacity");
     const rimIntensity = read("rimIntensity");
+    const backgroundDim = read("backgroundDim");
     const cornerRadius = read("cornerRadius");
     const glassSurfaces = read("glassSurfaces");
     const refractiveSheen = read("refractiveSheen");
+    const batterySaver = read("batterySaver");
     const wallpaperMode = read("wallpaperMode");
     const customWallpaperUrl = read("customWallpaperUrl");
 
@@ -1132,6 +1187,16 @@ function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStora
                         value: refractiveSheen,
                         onValueChange: (val: boolean) => setField({ refractiveSheen: val }),
                     }),
+                    jsx(TableSwitchRow, {
+                        icon: TableRowAssetIcon
+                            ? jsx(TableRowAssetIcon, { name: "BatteryIcon" })
+                            : undefined,
+                        label: "Battery Saver",
+                        subLabel:
+                            "Static low-blur backdrop and no caustic layers, so the glass costs almost nothing on battery.",
+                        value: batterySaver,
+                        onValueChange: (val: boolean) => setField({ batterySaver: val }),
+                    }),
                 ],
             }),
             jsxs(TableRadioGroup, {
@@ -1195,6 +1260,17 @@ function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStora
                               value: cornerRadius,
                               formatValue: (v: number) => `Radius: ${Math.round(v)}dp`,
                               onChange: (v: number) => setField({ cornerRadius: Math.round(v) }),
+                          })
+                        : null,
+                    Slider
+                        ? jsx(Slider, {
+                              accessibilityLabel: "Background Dimming",
+                              minValue: 0,
+                              maxValue: 80,
+                              step: 5,
+                              value: Math.round(backgroundDim * 100),
+                              formatValue: (v: number) => `Backdrop Dim: ${Math.round(v)}%`,
+                              onChange: (v: number) => setField({ backgroundDim: v / 100 }),
                           })
                         : null,
                 ],

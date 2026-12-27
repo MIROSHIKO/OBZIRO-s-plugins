@@ -3,7 +3,7 @@
   "description": "Clean, lightweight plugins for Valenced Mobile by MIROSHIKO.",
   "channels": {
     "com.miroshiko.liquidglass": {
-      "latest": "1.0.2"
+      "latest": "1.0.3"
     }
   }
 }

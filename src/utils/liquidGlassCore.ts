@@ -1,4 +1,11 @@
-export type GlassPresetId = "obsidian" | "crystal" | "prism" | "emerald" | "amber";
+export type GlassPresetId =
+  | "obsidian"
+  | "crystal"
+  | "prism"
+  | "emerald"
+  | "amber"
+  | "onyx"
+  | "midnight";
 export type WallpaperMode = "procedural" | "url";
 
 export interface LiquidGlassSettings {
@@ -7,9 +14,11 @@ export interface LiquidGlassSettings {
   blurRadius: number;
   glassOpacity: number;
   rimIntensity: number;
+  backgroundDim: number;
   cornerRadius: number;
   glassSurfaces: boolean;
   refractiveSheen: boolean;
+  batterySaver: boolean;
   wallpaperMode: WallpaperMode;
   customWallpaperUrl: string;
 }
@@ -44,7 +53,7 @@ export interface GlassPreset {
 }
 
 export const LIQUIDGLASS_PLUGIN_ID = "com.miroshiko.liquidglass";
-export const LIQUIDGLASS_VERSION = "1.0.2";
+export const LIQUIDGLASS_VERSION = "1.0.3";
 export const LIVE_REPO_INDEX_URL =
   "https://raw.githubusercontent.com/MIROSHIKO/OBZIRO-s-plugins/gh-pages/index.json";
 export const DEFAULT_GITHUB_REPO = "https://github.com/MIROSHIKO/OBZIRO-s-plugins";
@@ -55,9 +64,11 @@ export const DEFAULT_GLASS_SETTINGS: LiquidGlassSettings = {
   blurRadius: 26,
   glassOpacity: 0.4,
   rimIntensity: 0.3,
+  backgroundDim: 0.15,
   cornerRadius: 24,
   glassSurfaces: true,
   refractiveSheen: true,
+  batterySaver: false,
   wallpaperMode: "procedural",
   customWallpaperUrl: "",
 };
@@ -178,6 +189,52 @@ export const GLASS_PRESETS: Record<GlassPresetId, GlassPreset> = {
     causticTop: "rgba(253, 224, 138, 0.16)",
     causticBottom: "rgba(251, 113, 133, 0.13)",
   },
+  onyx: {
+    id: "onyx",
+    name: "Onyx Noir",
+    arName: "أونيكس نوار",
+    subtitle: "Pitch-black glass with champagne-gold luxury refraction",
+    arSubtitle: "زجاج أسود فاحم بانكسار ذهبي شمبانيا فخم",
+    baseRgb: [6, 6, 8],
+    orbs: [
+      { cx: 0.2, cy: 0.16, rx: 0.55, ry: 0.34, rgb: [212, 175, 110], strength: 0.5 },
+      { cx: 0.82, cy: 0.5, rx: 0.5, ry: 0.36, rgb: [120, 90, 45], strength: 0.4 },
+      { cx: 0.4, cy: 0.86, rx: 0.6, ry: 0.34, rgb: [72, 72, 82], strength: 0.35 },
+    ],
+    darkSurface: "#08080a",
+    darkCard: "#101013",
+    darkFloating: "#16161b",
+    lightSurface: "#faf8f3",
+    lightCard: "#fffdf8",
+    lightFloating: "#ffffff",
+    accentHex: "#d4af6e",
+    borderGradient: ["#f2dca6", "#b8924f"],
+    causticTop: "rgba(212, 175, 110, 0.14)",
+    causticBottom: "rgba(120, 90, 45, 0.12)",
+  },
+  midnight: {
+    id: "midnight",
+    name: "Midnight Royale",
+    arName: "ميدنايت رويال",
+    subtitle: "Deep royal navy with silver and sapphire highlights",
+    arSubtitle: "كحلي ملكي غامق بلمعات فضية وسابفير",
+    baseRgb: [5, 7, 14],
+    orbs: [
+      { cx: 0.18, cy: 0.18, rx: 0.56, ry: 0.34, rgb: [60, 90, 200], strength: 0.55 },
+      { cx: 0.84, cy: 0.46, rx: 0.52, ry: 0.36, rgb: [180, 190, 210], strength: 0.35 },
+      { cx: 0.34, cy: 0.86, rx: 0.6, ry: 0.36, rgb: [40, 60, 140], strength: 0.45 },
+    ],
+    darkSurface: "#070a12",
+    darkCard: "#0e1420",
+    darkFloating: "#131b2b",
+    lightSurface: "#f2f5fb",
+    lightCard: "#fbfcff",
+    lightFloating: "#ffffff",
+    accentHex: "#7aa2ff",
+    borderGradient: ["#c7d6ff", "#5b7cfa"],
+    causticTop: "rgba(160, 185, 255, 0.15)",
+    causticBottom: "rgba(60, 90, 200, 0.12)",
+  },
 };
 
 export function clampNumber(n: number, min: number, max: number): number {
@@ -199,9 +256,11 @@ export function sanitizeGlassSettings(
     blurRadius: Math.round(clampNumber(Number(src.blurRadius ?? 24), 0, 40)),
     glassOpacity: Number(clampNumber(Number(src.glassOpacity ?? 0.48), 0.18, 0.85).toFixed(2)),
     rimIntensity: Number(clampNumber(Number(src.rimIntensity ?? 0.24), 0.04, 0.55).toFixed(2)),
+    backgroundDim: Number(clampNumber(Number(src.backgroundDim ?? 0.15), 0, 0.8).toFixed(2)),
     cornerRadius: Math.round(clampNumber(Number(src.cornerRadius ?? 22), 8, 30)),
     glassSurfaces: src.glassSurfaces !== false,
     refractiveSheen: src.refractiveSheen !== false,
+    batterySaver: src.batterySaver === true,
     wallpaperMode: src.wallpaperMode === "url" && customUrl.length > 0 ? "url" : "procedural",
     customWallpaperUrl: customUrl,
   };
