@@ -44,7 +44,7 @@ export interface GlassPreset {
 }
 
 export const LIQUIDGLASS_PLUGIN_ID = "com.miroshiko.liquidglass";
-export const LIQUIDGLASS_VERSION = "1.0.1";
+export const LIQUIDGLASS_VERSION = "1.0.2";
 export const LIVE_REPO_INDEX_URL =
   "https://raw.githubusercontent.com/MIROSHIKO/OBZIRO-s-plugins/gh-pages/index.json";
 export const DEFAULT_GITHUB_REPO = "https://github.com/MIROSHIKO/OBZIRO-s-plugins";

@@ -529,6 +529,15 @@ function createProceduralBackdropUri(preset: GlassPreset, isLight: boolean): str
     return uri;
 }
 
+// Hosted aurora PNGs (built from the same preset math). RN <Image> loads http(s)
+// URLs reliably, whereas base64 data URIs fail to render on some Fresco builds.
+const AURORA_ASSET_BASE =
+    "https://raw.githubusercontent.com/MIROSHIKO/OBZIRO-s-plugins/main/plugins/com.miroshiko.liquidglass/assets";
+
+function hostedAuroraUri(presetId: GlassPresetId, isLight: boolean): string {
+    return `${AURORA_ASSET_BASE}/aurora-${presetId}-${isLight ? "light" : "dark"}.png`;
+}
+
 function getActiveWallpaperUri(cfg: LiquidGlassConfig, isLight: boolean): string {
     if (
         cfg.wallpaperMode === "url" &&
@@ -537,7 +546,7 @@ function getActiveWallpaperUri(cfg: LiquidGlassConfig, isLight: boolean): string
     ) {
         return cfg.customWallpaperUrl;
     }
-    return createProceduralBackdropUri(PRESETS[cfg.preset], isLight);
+    return hostedAuroraUri(cfg.preset, isLight);
 }
 
 function themeStore(): {
@@ -762,12 +771,18 @@ function patchBackgrounds(
         const cfg = getConfig();
         const isLight = theme === "light";
         const preset = PRESETS[cfg.preset];
-        const uri = getActiveWallpaperUri(cfg, isLight);
+        const [imageFailed, setImageFailed] = React.useState(false);
+        const uri = imageFailed
+            ? createProceduralBackdropUri(preset, isLight)
+            : getActiveWallpaperUri(cfg, isLight);
         const weight = 0.92;
 
         const children: any[] = [
             jsx(Image, {
                 source: { uri },
+                onError: () => {
+                    if (!imageFailed) setImageFailed(true);
+                },
                 blurRadius: cfg.blurRadius,
                 resizeMode: "cover",
                 style: {
