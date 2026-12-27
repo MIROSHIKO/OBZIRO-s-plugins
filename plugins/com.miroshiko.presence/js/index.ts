@@ -1,40 +1,42 @@
 /*
  * PresenceEverywhere — Valenced Mobile Plugin
  *
- * Adds a live status dot (online / idle / DND / offline) and a platform badge
- * (mobile / desktop / web / console / VR) to user avatars that Discord renders
- * from JS. Presence is read from PresenceStore.getStatus + getClientStatus, so
- * it reflects the real current session. Discord's message list is native, so
- * this targets the React avatar surfaces (profile header, user popouts, and any
- * module exposing an Avatar renderer).
+ * Discord Mobile draws the message list natively from a serializable row
+ * (`RowManager.generate`), so React overlays on chat avatars are impossible.
+ * Instead we prepend/append a tiny text badge to each message's content node:
+ *   green+mobile = online on mobile, amber = idle, red = DND, white = offline.
+ * Status and platform come straight from PresenceStore (getStatus /
+ * getClientStatus), so they are the real current session.
  */
 
 declare const valenced: any;
 declare const plugin: (def: any) => any;
 
+type Position = "before" | "after";
+
 interface Cfg {
     enabled: boolean;
-    showDot: boolean;
+    showStatus: boolean;
     showPlatform: boolean;
-    dotSize: number;
-    borderColor: string;
+    onlyOnline: boolean;
+    position: Position;
 }
 
 const DEFAULT: Cfg = {
     enabled: true,
-    showDot: true,
+    showStatus: true,
     showPlatform: true,
-    dotSize: 0,
-    borderColor: "#111214",
+    onlyOnline: false,
+    position: "before",
 };
 
-const STATUS_COLORS: Record<string, string> = {
-    online: "#23a55a",
-    idle: "#f0b232",
-    dnd: "#f23f43",
-    offline: "#80848e",
-    invisible: "#80848e",
-    streaming: "#593695",
+const STATUS_EMOJI: Record<string, string> = {
+    online: "\u{1F7E2}",
+    idle: "\u{1F7E1}",
+    dnd: "\u{1F534}",
+    offline: "\u26AA",
+    invisible: "\u26AA",
+    streaming: "\u{1F7E3}",
 };
 
 const PLATFORM_GLYPH: Record<string, string> = {
@@ -45,22 +47,16 @@ const PLATFORM_GLYPH: Record<string, string> = {
     vr: "\u{1F97D}",
 };
 
-const HEX = /^#[0-9a-f]{6}$/i;
 let storageRef: any = null;
-
-function safeHex(value: unknown, fallback: string): string {
-    return typeof value === "string" && HEX.test(value.trim()) ? value.trim() : fallback;
-}
 
 function normalize(raw?: Partial<Cfg>): Cfg {
     const src = { ...DEFAULT, ...(storageRef?.cache ?? {}), ...(raw ?? {}) };
-    const size = Number(src.dotSize);
     return {
         enabled: src.enabled !== false,
-        showDot: src.showDot !== false,
+        showStatus: src.showStatus !== false,
         showPlatform: src.showPlatform !== false,
-        dotSize: Number.isFinite(size) ? Math.max(0, Math.min(20, Math.round(size))) : 0,
-        borderColor: safeHex(src.borderColor, DEFAULT.borderColor),
+        onlyOnline: src.onlyOnline === true,
+        position: src.position === "after" ? "after" : "before",
     };
 }
 
@@ -76,8 +72,7 @@ function presenceStore(): any {
     }
 }
 
-function getStatus(userId?: string): string {
-    if (!userId) return "offline";
+function getStatus(userId: string): string {
     try {
         const status = presenceStore()?.getStatus?.(userId);
         if (typeof status === "string" && status) return status;
@@ -87,8 +82,7 @@ function getStatus(userId?: string): string {
     return "offline";
 }
 
-function getPlatform(userId?: string): string | undefined {
-    if (!userId) return undefined;
+function getPlatform(userId: string): string | undefined {
     try {
         const clientStatus = presenceStore()?.getClientStatus?.(userId);
         if (clientStatus && typeof clientStatus === "object") {
@@ -102,140 +96,80 @@ function getPlatform(userId?: string): string | undefined {
     return undefined;
 }
 
-function userIdOf(props: any): string | undefined {
-    return props?.user?.id ?? props?.userId ?? props?.user?.userId ?? props?.author?.id;
+function indicatorFor(userId: string, cfg: Cfg): string | null {
+    const status = getStatus(userId);
+    if (cfg.onlyOnline && (status === "offline" || status === "invisible")) return null;
+    let out = "";
+    if (cfg.showStatus) out += STATUS_EMOJI[status] ?? STATUS_EMOJI.offline;
+    if (cfg.showPlatform) {
+        const platform = getPlatform(userId);
+        if (platform && PLATFORM_GLYPH[platform]) out += PLATFORM_GLYPH[platform];
+    }
+    return out ? `${out} ` : null;
 }
 
-function decorate(original: any, target: any, args: any[]): any {
-    const base = Reflect.apply(original, target, args);
-    const cfg = getConfig();
-    if (!cfg.enabled) return base;
+function applyIndicator(row: any, cfg: Cfg): any {
+    const message = row?.message;
+    if (!message || typeof message !== "object") return row;
+    const authorId = message.authorId;
+    if (!authorId) return row;
 
-    const props = args?.[0] ?? {};
-    const userId = userIdOf(props);
-    if (!userId) return base;
+    const indicator = indicatorFor(authorId, cfg);
+    if (!indicator) return row;
 
-    const React = valenced.react?.React;
-    const { View, Text } = valenced.react?.ReactNative ?? {};
-    if (!React?.createElement || !View) return base;
+    const content = message.content;
+    const nodes = Array.isArray(content) ? content.slice() : [];
 
-    const size = Number(props?.size ?? props?.avatarSize ?? props?.width ?? 32) || 32;
-    const dot = cfg.dotSize > 0 ? cfg.dotSize : Math.max(8, Math.round(size * 0.3));
-    const status = getStatus(userId);
-    const platform = cfg.showPlatform ? getPlatform(userId) : undefined;
+    if (cfg.position === "after") {
+        for (let i = nodes.length - 1; i >= 0; i--) {
+            const node = nodes[i];
+            if (node && node.type === "text" && typeof node.content === "string") {
+                nodes[i] = { ...node, content: `${node.content} ${indicator.trim()}` };
+                return { ...row, message: { ...message, content: nodes } };
+            }
+        }
+        nodes.push({ type: "text", content: indicator, messageId: message.id });
+        return { ...row, message: { ...message, content: nodes } };
+    }
 
-    const children: any[] = [base];
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        if (node && node.type === "text" && typeof node.content === "string") {
+            nodes[i] = { ...node, content: indicator + node.content };
+            return { ...row, message: { ...message, content: nodes } };
+        }
+    }
+    nodes.unshift({ type: "text", content: indicator, messageId: message.id });
+    return { ...row, message: { ...message, content: nodes } };
+}
 
-    if (cfg.showDot) {
-        children.push(
-            React.createElement(View, {
-                pointerEvents: "none",
-                style: {
-                    position: "absolute",
-                    right: -1,
-                    bottom: -1,
-                    width: dot,
-                    height: dot,
-                    borderRadius: dot / 2,
-                    backgroundColor: STATUS_COLORS[status] ?? STATUS_COLORS.offline,
-                    borderWidth: 2,
-                    borderColor: cfg.borderColor,
-                },
+function patchRows(cleanup: (fn?: () => void) => void): void {
+    const finders = valenced.modules?.finders;
+    const patcher = valenced.patcher;
+    const withName = finders?.filters?.withName;
+    if (!finders?.getModules || !patcher?.after || !withName) return;
+
+    const install = (mod: any) => {
+        const prototype = mod?.prototype;
+        if (!prototype || typeof prototype.generate !== "function") return;
+        cleanup(
+            patcher.after(prototype, "generate", (row: any) => {
+                const cfg = getConfig();
+                if (!cfg.enabled) return row;
+                if (!row || row.type !== 1) return row;
+                return applyIndicator(row, cfg);
             })
         );
-    }
+    };
 
-    if (platform && Text && PLATFORM_GLYPH[platform]) {
-        children.push(
-            React.createElement(
-                Text,
-                {
-                    pointerEvents: "none",
-                    style: {
-                        position: "absolute",
-                        left: -2,
-                        bottom: -2,
-                        fontSize: Math.max(8, Math.round(dot * 0.85)),
-                    },
-                },
-                PLATFORM_GLYPH[platform]
-            )
-        );
-    }
-
-    if (children.length === 1) return base;
-
-    try {
-        return React.createElement(View, { style: { position: "relative" } }, ...children);
-    } catch {
-        return base;
-    }
-}
-
-function patchMethod(target: any, key: string, cleanup: (fn?: () => void) => void): boolean {
-    const patcher = valenced.patcher;
-    if (!patcher?.instead || !target || typeof target[key] !== "function") return false;
-    try {
-        cleanup(patcher.instead(target, key, (args: any[], original: any) => decorate(original, target, args)));
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-function patchModule(mod: any, cleanup: (fn?: () => void) => void): void {
-    if (!mod) return;
-    const def = mod.default ?? mod;
-    if (def && typeof def.render === "function") {
-        patchMethod(def, "render", cleanup);
-    } else if (typeof def === "function") {
-        patchMethod(mod, mod.default ? "default" : "default", cleanup);
-    }
-}
-
-function patchAvatars(cleanup: (fn?: () => void) => void): void {
-    const Design = valenced.discord?.design?.Design;
-    if (Design && typeof Design.Avatar === "function") {
-        patchMethod(Design, "Avatar", cleanup);
-    }
-
-    const importedFinders = valenced.discord?.utils?.modules?.finders;
-    if (importedFinders?.getModuleWithImportedPath) {
-        try {
-            cleanup(
-                importedFinders.getModuleWithImportedPath(
-                    "modules/profile_customization/native/HeaderAvatar.tsx",
-                    (mod: any) => patchModule(mod, cleanup)
-                )
-            );
-        } catch {
-            // ignore
-        }
-    }
-
-    const finders = valenced.modules?.finders;
-    const withName = finders?.filters?.withName;
-    if (!finders?.getModules || !withName) return;
-
-    for (const name of ["HeaderAvatar", "Avatar", "UserAvatar", "MemberListItem"]) {
-        try {
-            cleanup(
-                finders.getModules(withName(name), (mod: any) => patchModule(mod, cleanup), {
-                    cached: true,
-                    returnNamespace: true,
-                })
-            );
-        } catch {
-            // ignore
-        }
-    }
+    cleanup(finders.getModules(withName("RowManager"), install, { cached: true }));
 }
 
 function SettingsComponent({ api: { jsonStorage: storage } }: any) {
     const { jsx, jsxs } = valenced.react.ReactJSXRuntime;
     const Page = valenced.components.Page?.default ?? valenced.components.Page;
     const Design = valenced.discord.design?.Design ?? {};
-    const { Slider, Stack, TableRowGroup, TableSwitchRow, TextInput } = Design;
+    const { Stack, TableRadioGroup, TableRadioRow, TableRowGroup, TableSwitchRow } = Design;
     const { ScrollView, Text } = valenced.react.ReactNative;
 
     const read = (key: keyof Cfg): any => {
@@ -261,50 +195,41 @@ function SettingsComponent({ api: { jsonStorage: storage } }: any) {
         spacing: 18,
         children: [
             jsxs(TableRowGroup, {
-                title: "Presence Everywhere",
+                title: "Presence in Chat",
                 children: [
                     jsx(TableSwitchRow, {
                         label: "Enable Presence Everywhere",
-                        subLabel: "Live status dot on user avatars.",
+                        subLabel: "Adds a status + platform badge to every message.",
                         value: read("enabled"),
                         onValueChange: (value: boolean) => setField({ enabled: value }),
                     }),
                     jsx(TableSwitchRow, {
-                        label: "Show Status Dot",
-                        subLabel: "Green online, amber idle, red DND, grey offline.",
-                        value: read("showDot"),
-                        onValueChange: (value: boolean) => setField({ showDot: value }),
+                        label: "Show Status",
+                        subLabel: "green online, amber idle, red DND, white offline, purple streaming",
+                        value: read("showStatus"),
+                        onValueChange: (value: boolean) => setField({ showStatus: value }),
                     }),
                     jsx(TableSwitchRow, {
-                        label: "Show Platform Badge",
-                        subLabel: "Mobile, desktop, web, console or VR.",
+                        label: "Show Platform",
+                        subLabel: "mobile, desktop, web, console or VR",
                         value: read("showPlatform"),
                         onValueChange: (value: boolean) => setField({ showPlatform: value }),
                     }),
+                    jsx(TableSwitchRow, {
+                        label: "Online Users Only",
+                        subLabel: "Skip the badge for offline / invisible users.",
+                        value: read("onlyOnline"),
+                        onValueChange: (value: boolean) => setField({ onlyOnline: value }),
+                    }),
                 ],
             }),
-            jsxs(Stack, {
-                spacing: 14,
+            jsxs(TableRadioGroup, {
+                title: "Badge Position",
+                value: read("position"),
+                onChange: (next: Position) => setField({ position: next }),
                 children: [
-                    Slider
-                        ? jsx(Slider, {
-                              accessibilityLabel: "Status Dot Size",
-                              minValue: 0,
-                              maxValue: 20,
-                              step: 1,
-                              value: read("dotSize"),
-                              formatValue: (v: number) =>
-                                  Number(v) > 0 ? `Dot: ${Math.round(v)}dp` : "Dot: Auto",
-                              onChange: (v: number) => setField({ dotSize: Math.round(v) }),
-                          })
-                        : null,
-                    jsx(TextInput, {
-                        label: "Dot Border Colour (hex)",
-                        placeholder: "#111214",
-                        defaultValue: read("borderColor"),
-                        onChange: (val: string) =>
-                            setField({ borderColor: safeHex(val, DEFAULT.borderColor) }),
-                    }),
+                    jsx(TableRadioRow, { label: "Before message", subLabel: "badge then text", value: "before" }, "before"),
+                    jsx(TableRadioRow, { label: "After message", subLabel: "text then badge", value: "after" }, "after"),
                 ],
             }),
         ],
@@ -322,7 +247,7 @@ export default plugin({
     start({ cleanup, jsonStorage }: any) {
         storageRef = jsonStorage;
         try {
-            patchAvatars(cleanup);
+            patchRows(cleanup);
         } catch {
             // never break the client
         }
