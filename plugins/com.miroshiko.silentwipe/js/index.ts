@@ -2,18 +2,23 @@
  * SilentWipe — Valenced Mobile Plugin
  * Entry point: plugins/com.miroshiko.silentwipe/js/index.ts
  *
- * Combines SilentEdit (nonce replacement) with auto-deletion for your own messages.
- * Uses verified Valenced Mobile globals (matching @valenced/* importmap) and Discord's internal HTTP module:
- * - No external network requests, no fetch, no token reads.
- * - Acts only on your own default (0) or reply (19) messages.
- * - Enforces a minimum 250ms delay floor and HTTP 429 retry_after backoff.
+ * Combines SilentWipe (auto-delete) with Loki-vtx's SilentEdit edit system:
+ * - Intercepts MessageActionCreators.editMessage (overrideNativeEdit or "Silent Edit" button next to Edit).
+ * - Fetches original message via Discord RestAPI/HTTP to preserve flags, message_reference, and allowed_mentions.
+ * - Supports Loki-vtx's `.filename <path>` attachment parsing (up to 10 attachments).
+ * - Performs nonce-based replacement (POST with `nonce: messageId` + `mobile_network_type: "wifi"`) then deletes original.
+ * - Enforces a minimum 250ms delay floor and HTTP 429 retry_after backoff for SilentWipe.
  */
 
 type EditMethod = "nonce" | "patch";
 
 interface SilentWipeConfig {
     showSeparateButton: boolean;
+    showSilentEditButton: boolean;
     replaceDefaultDelete: boolean;
+    overrideNativeEdit: boolean;
+    preserveReplyAndFlags: boolean;
+    parseFilenameAttachments: boolean;
     editMethod: EditMethod;
     placeholder: string;
     secondaryPlaceholder: string;
@@ -26,7 +31,11 @@ interface SilentWipeConfig {
 
 const DEFAULT_CONFIG: SilentWipeConfig = {
     showSeparateButton: true,
+    showSilentEditButton: true,
     replaceDefaultDelete: false,
+    overrideNativeEdit: false,
+    preserveReplyAndFlags: true,
+    parseFilenameAttachments: true,
     editMethod: "nonce",
     placeholder: "** **",
     secondaryPlaceholder: "\u200b",
@@ -39,11 +48,23 @@ const DEFAULT_CONFIG: SilentWipeConfig = {
 
 const MIN_SAFE_DELAY_MS = 250;
 const ACTION_GROUP_KEY = "com.miroshiko.silentwipe";
+const SILENT_EDIT_ROW_KEY = "com.miroshiko.silentwipe.silent-edit";
+const SILENT_EDIT_LABEL = "Silent Edit";
+const FILENAME_PATTERN = /\.filename\s+(\S+)/g;
+
+interface HttpRequestOptions {
+    url: string;
+    body?: Record<string, unknown>;
+    query?: Record<string, unknown>;
+    oldFormErrors?: boolean;
+    rejectWithError?: boolean;
+}
 
 interface DiscordHTTP {
-    post(opts: { url: string; body?: Record<string, unknown> }): Promise<{ body?: { id?: string } }>;
-    patch(opts: { url: string; body?: Record<string, unknown> }): Promise<unknown>;
-    del(opts: { url: string }): Promise<unknown>;
+    get?(opts: HttpRequestOptions): Promise<{ ok?: boolean; status?: number; body?: any }>;
+    post(opts: HttpRequestOptions): Promise<{ ok?: boolean; status?: number; body?: { id?: string } }>;
+    patch(opts: HttpRequestOptions): Promise<{ ok?: boolean; status?: number; body?: any }>;
+    del(opts: HttpRequestOptions): Promise<{ ok?: boolean; status?: number; body?: any }>;
 }
 
 interface StorageLike {
@@ -53,6 +74,8 @@ interface StorageLike {
 }
 
 const activeIds = new Set<string>();
+let patchedActionOwners = new WeakSet<object>();
+let pendingSilentEditId: string | null = null;
 let runtimeHTTP: DiscordHTTP | null = null;
 let runtimeStorage: StorageLike | null = null;
 let isStopped = true;
@@ -71,7 +94,11 @@ function getConfig(raw?: Partial<SilentWipeConfig>): SilentWipeConfig {
     const merged = { ...DEFAULT_CONFIG, ...(raw ?? runtimeStorage?.cache ?? {}) };
     return {
         showSeparateButton: merged.showSeparateButton !== false,
+        showSilentEditButton: merged.showSilentEditButton !== false,
         replaceDefaultDelete: Boolean(merged.replaceDefaultDelete),
+        overrideNativeEdit: Boolean(merged.overrideNativeEdit),
+        preserveReplyAndFlags: merged.preserveReplyAndFlags !== false,
+        parseFilenameAttachments: merged.parseFilenameAttachments !== false,
         editMethod: merged.editMethod === "patch" ? "patch" : "nonce",
         placeholder: getSafePlaceholder(merged.placeholder),
         secondaryPlaceholder: getSafePlaceholder(merged.secondaryPlaceholder),
@@ -100,7 +127,9 @@ function notify(key: string, text: string, variant: "success" | "failure" = "suc
 
 function getCurrentUserId(): string | null {
     try {
-        const id = valenced.discord.flux.Stores.AuthenticationStore?.getId?.();
+        const id =
+            valenced.discord.flux.Stores.AuthenticationStore?.getId?.() ??
+            valenced.discord.flux.Stores.UserStore?.getCurrentUser?.()?.id;
         return id != null ? String(id) : null;
     } catch {
         return null;
@@ -137,30 +166,146 @@ function isFatalPermissionError(err: any): boolean {
     return status === 401 || status === 403 || status === 404;
 }
 
+async function httpRequest(
+    method: "get" | "post" | "patch" | "del",
+    url: string,
+    options: { body?: Record<string, unknown>; query?: Record<string, unknown> } = {}
+): Promise<any> {
+    if (!runtimeHTTP || typeof runtimeHTTP[method] !== "function") {
+        throw new Error("Discord HTTP client is not available yet");
+    }
+    const resp = await runtimeHTTP[method]!({
+        url,
+        ...(options.body !== undefined ? { body: options.body } : {}),
+        ...(options.query !== undefined ? { query: options.query } : {}),
+        oldFormErrors: true,
+        rejectWithError: false,
+    });
+    if (resp && resp.ok === false) {
+        const err: any = new Error(resp?.body?.message || `Request failed (${resp?.status ?? "error"})`);
+        err.status = resp.status;
+        err.body = resp.body;
+        throw err;
+    }
+    return resp;
+}
+
+// Ported from dev.loki-vtx.SilentEdit: parses `.filename <path>` tokens into attachments (max 10)
+function parseAttachments(text: string): { content: string; attachments?: any[] } {
+    const matches = [...text.matchAll(FILENAME_PATTERN)].slice(0, 10);
+    if (matches.length === 0) return { content: text };
+    const attachments = matches.map((match, index) => {
+        const uploadedFilename = match[1];
+        const filename = uploadedFilename.split("/").pop() || "image.png";
+        return { id: String(index), filename, uploaded_filename: uploadedFilename };
+    });
+    return {
+        content: text.replace(FILENAME_PATTERN, "").trim(),
+        attachments,
+    };
+}
+
+// Ported from dev.loki-vtx.SilentEdit: fetches full server message so flags & reply metadata are preserved
+async function fetchOriginalMessage(channelId: string, messageId: string): Promise<any | null> {
+    if (runtimeHTTP?.get) {
+        try {
+            const fetched = await httpRequest("get", `/channels/${channelId}/messages`, {
+                query: { limit: 1, around: messageId },
+            });
+            const list = fetched?.body;
+            if (Array.isArray(list)) {
+                const exact = list.find((m: any) => String(m?.id) === String(messageId));
+                if (exact) return exact;
+            }
+        } catch {
+            // Fall through to local MessageStore cache
+        }
+    }
+    return getMessage(channelId, messageId);
+}
+
+// Ported from dev.loki-vtx.SilentEdit: preserves flags, mobile_network_type, and reply allowed_mentions
+function buildSilentEditBody(
+    msg: any,
+    messageId: string,
+    content: string,
+    cfg: SilentWipeConfig,
+    attachments?: any[]
+): Record<string, unknown> {
+    const body: Record<string, unknown> = {
+        content,
+        nonce: messageId,
+        tts: false,
+        flags: cfg.preserveReplyAndFlags ? (msg?.flags ?? 0) : 0,
+        mobile_network_type: "wifi",
+    };
+
+    if (attachments && attachments.length > 0) {
+        body.attachments = attachments;
+    }
+
+    if (cfg.preserveReplyAndFlags && msg?.message_reference) {
+        body.message_reference = {
+            message_id: msg.message_reference.message_id,
+            channel_id: msg.message_reference.channel_id,
+            guild_id: msg.message_reference.guild_id,
+        };
+        const repliedUser = msg.referenced_message?.author?.id;
+        const hasPing = repliedUser
+            ? Boolean(msg.mentions?.some((m: any) => String(m.id) === String(repliedUser)))
+            : false;
+        body.allowed_mentions = {
+            replied_user: hasPing,
+            parse: ["users", "roles", "everyone"],
+        };
+    }
+
+    return body;
+}
+
+// Ported from dev.loki-vtx.SilentEdit: interactive edit flow via POST (nonce = id) + DELETE original
+async function executeSilentEdit(
+    channelId: string,
+    messageId: string,
+    rawText: string
+): Promise<any | null> {
+    if (!runtimeHTTP) return null;
+    const cfg = getConfig();
+    const msg = await fetchOriginalMessage(channelId, messageId);
+    if (!msg) return null;
+
+    const { content, attachments } = cfg.parseFilenameAttachments
+        ? parseAttachments(rawText)
+        : { content: rawText, attachments: undefined };
+
+    const body = buildSilentEditBody(msg, messageId, content, cfg, attachments);
+    const response = await httpRequest("post", `/channels/${channelId}/messages`, { body });
+    await httpRequest("del", `/channels/${channelId}/messages/${messageId}`);
+    return response;
+}
+
 async function performSilentReplace(
     channelId: string,
     messageId: string,
     content: string,
-    cfg: SilentWipeConfig
+    cfg: SilentWipeConfig,
+    originalMsg?: any
 ): Promise<string | null> {
     if (!runtimeHTTP) return null;
     if (cfg.editMethod === "nonce") {
-        // SilentEdit: POST replacement reusing original message snowflake as `nonce`
-        const res = await runtimeHTTP.post({
-            url: `/channels/${channelId}/messages`,
-            body: { content, nonce: messageId, tts: false },
-        });
+        const msg = originalMsg ?? (await fetchOriginalMessage(channelId, messageId));
+        const body = buildSilentEditBody(msg, messageId, content, cfg);
+        const res = await httpRequest("post", `/channels/${channelId}/messages`, { body });
         const newId = res?.body?.id;
         return typeof newId === "string" && newId !== messageId ? newId : null;
     }
-    await runtimeHTTP.patch({
-        url: `/channels/${channelId}/messages/${messageId}`,
+    await httpRequest("patch", `/channels/${channelId}/messages/${messageId}`, {
         body: { content },
     });
     return null;
 }
 
-async function silentEditOnly(channelId: string, messageId: string): Promise<boolean> {
+async function silentPlaceholderOnly(channelId: string, messageId: string): Promise<boolean> {
     if (!runtimeHTTP) {
         notify("SILENTWIPE_NO_HTTP", "SilentWipe: HTTP client not ready yet.", "failure");
         return false;
@@ -175,13 +320,14 @@ async function silentEditOnly(channelId: string, messageId: string): Promise<boo
             channelId,
             messageId,
             cfg.placeholder,
-            cfg
+            cfg,
+            message
         );
         if (cfg.editMethod === "nonce" && replacementId) {
             await sleep(Math.max(MIN_SAFE_DELAY_MS, 250));
-            await runtimeHTTP.del({ url: `/channels/${channelId}/messages/${messageId}` });
+            await httpRequest("del", `/channels/${channelId}/messages/${messageId}`);
         }
-        notify("SILENTWIPE_EDIT_OK", "Message silently edited.");
+        notify("SILENTWIPE_EDIT_OK", "Message silently replaced.");
         return true;
     } catch {
         notify("SILENTWIPE_EDIT_FAIL", "SilentEdit failed.", "failure");
@@ -208,7 +354,17 @@ async function silentWipeMessage(
     activeIds.add(messageId);
     const createdIds: string[] = [];
     try {
-        const rep1 = await performSilentReplace(channelId, messageId, cfg.placeholder, cfg);
+        const originalMsg = cfg.preserveReplyAndFlags
+            ? await fetchOriginalMessage(channelId, messageId)
+            : message;
+
+        const rep1 = await performSilentReplace(
+            channelId,
+            messageId,
+            cfg.placeholder,
+            cfg,
+            originalMsg
+        );
         if (rep1) createdIds.push(rep1);
         await sleep(getWaitTime(cfg));
 
@@ -217,19 +373,20 @@ async function silentWipeMessage(
                 channelId,
                 messageId,
                 cfg.secondaryPlaceholder,
-                cfg
+                cfg,
+                originalMsg
             );
             if (rep2) createdIds.push(rep2);
             await sleep(Math.max(MIN_SAFE_DELAY_MS, Math.floor(getWaitTime(cfg) * 0.7)));
         }
 
         // Delete original server-side message (bypasses MessageActions.deleteMessage hook)
-        await runtimeHTTP.del({ url: `/channels/${channelId}/messages/${messageId}` });
+        await httpRequest("del", `/channels/${channelId}/messages/${messageId}`);
 
         // Clean up temporary nonce replacement message(s)
         for (const extraId of createdIds) {
             await sleep(Math.max(MIN_SAFE_DELAY_MS, 250));
-            await runtimeHTTP.del({ url: `/channels/${channelId}/messages/${extraId}` });
+            await httpRequest("del", `/channels/${channelId}/messages/${extraId}`);
         }
 
         notify("SILENTWIPE_OK", "Message silently wiped.");
@@ -308,6 +465,68 @@ function findActionGroups(tree: any): any[] | undefined {
     return list;
 }
 
+// Ported from dev.loki-vtx.SilentEdit: locate Discord's native Edit row so "Silent Edit" sits right next to it
+function isNativeEditRow(row: any): boolean {
+    const label = row?.props?.label ?? row?.props?.message;
+    if (typeof label !== "string") return false;
+    const lower = label.toLowerCase();
+    return (
+        (lower.includes("edit") && !lower.includes("silent")) ||
+        (label.includes("تعديل") && !label.includes("سري"))
+    );
+}
+
+function findRowGroup(tree: any, isTarget: (row: any) => boolean): any[] | null {
+    if (!tree || typeof tree !== "object") return null;
+    if (Array.isArray(tree)) {
+        if (tree.some(isTarget)) return tree;
+        for (const child of tree) {
+            const found = findRowGroup(child, isTarget);
+            if (found) return found;
+        }
+        return null;
+    }
+    return findRowGroup(tree?.props?.children, isTarget);
+}
+
+function insertSilentEditRow(tree: any, messageId: string): void {
+    const cfg = getConfig();
+    if (cfg.overrideNativeEdit || !cfg.showSilentEditButton) return;
+
+    const group = findRowGroup(tree, isNativeEditRow);
+    if (!group) return;
+    if (group.some((row: any) => row?.key === SILENT_EDIT_ROW_KEY || row?.props?.label === SILENT_EDIT_LABEL)) {
+        return;
+    }
+
+    const index = group.findIndex(isNativeEditRow);
+    const template = group[index];
+    const Row = template?.type ?? valenced.discord.design.Design.ActionSheetRow;
+    if (!Row) return;
+
+    const editOnPress = template?.props?.onPress;
+    const PencilIcon = valenced.utils.discord?.lookupGeneratedIconComponent?.("PencilIcon");
+    const { ActionSheetRow } = valenced.discord.design.Design;
+    const { jsx } = getJsxRuntime();
+
+    const row = jsx(
+        Row,
+        {
+            label: SILENT_EDIT_LABEL,
+            icon:
+                template?.props?.icon ??
+                (PencilIcon ? jsx(ActionSheetRow.Icon, { IconComponent: PencilIcon }) : undefined),
+            onPress: () => {
+                pendingSilentEditId = String(messageId);
+                editOnPress?.();
+            },
+        },
+        SILENT_EDIT_ROW_KEY
+    );
+
+    group.splice(index + 1, 0, row);
+}
+
 function createSilentWipeGroup(channelId: string, messageId: string) {
     const { ActionSheetRow } = valenced.discord.design.Design;
     const { jsx, jsxs } = getJsxRuntime();
@@ -338,12 +557,12 @@ function createSilentWipeGroup(channelId: string, messageId: string) {
                     }),
                 }),
                 jsx(ActionSheetRow, {
-                    label: "SilentEdit Only",
+                    label: "SilentEdit (Quick Replace)",
                     icon: PencilIcon
                         ? jsx(ActionSheetRow.Icon, { IconComponent: PencilIcon })
                         : undefined,
                     onPress: closeAndRun(() => {
-                        void silentEditOnly(channelId, messageId);
+                        void silentPlaceholderOnly(channelId, messageId);
                     }),
                 }),
             ],
@@ -354,12 +573,16 @@ function createSilentWipeGroup(channelId: string, messageId: string) {
 
 function injectIntoTree(tree: any, message: any, channel: any): void {
     const cfg = getConfig();
-    if (!cfg.showSeparateButton) return;
-
     const channelId = channel?.id ?? message?.channel_id;
     const messageId = message?.id;
     const meId = getCurrentUserId();
     if (!channelId || !messageId || !meId || !isEditableUserMessage(message, meId)) return;
+
+    // 1. Insert Loki-vtx's interactive "Silent Edit" row right after Discord's native Edit row
+    insertSilentEditRow(tree, String(messageId));
+
+    // 2. Insert SilentWipe's top action group when enabled
+    if (!cfg.showSeparateButton) return;
 
     const { ActionSheet } = valenced.discord.design.Design;
     const sheet = findActionSheet(tree, ActionSheet);
@@ -379,13 +602,15 @@ function injectIntoTree(tree: any, message: any, channel: any): void {
 
 function injectIntoGroups(groups: any[], props: any): void {
     const cfg = getConfig();
-    if (!cfg.showSeparateButton) return;
-
     const message = props?.message;
     const channelId = props?.channel?.id ?? message?.channel_id;
     const messageId = message?.id;
     const meId = getCurrentUserId();
     if (!channelId || !messageId || !meId || !isEditableUserMessage(message, meId)) return;
+
+    insertSilentEditRow(groups, String(messageId));
+
+    if (!cfg.showSeparateButton) return;
     if (groups.some((group: any) => group?.key === ACTION_GROUP_KEY)) return;
     groups.unshift(createSilentWipeGroup(String(channelId), String(messageId)));
 }
@@ -409,7 +634,11 @@ function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStora
     };
 
     const showSeparateButton = read("showSeparateButton");
+    const showSilentEditButton = read("showSilentEditButton");
     const replaceDefaultDelete = read("replaceDefaultDelete");
+    const overrideNativeEdit = read("overrideNativeEdit");
+    const preserveReplyAndFlags = read("preserveReplyAndFlags");
+    const parseFilenameAttachments = read("parseFilenameAttachments");
     const editMethod = read("editMethod");
     const doublePass = read("doublePass");
     const jitterEnabled = read("jitterEnabled");
@@ -423,15 +652,60 @@ function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStora
         spacing: 20,
         children: [
             jsxs(TableRowGroup, {
-                title: "Menu & Delete",
+                title: "SilentEdit System (Loki-vtx)",
+                children: [
+                    jsx(TableSwitchRow, {
+                        icon: TableRowAssetIcon
+                            ? jsx(TableRowAssetIcon, { name: "PencilIcon" })
+                            : undefined,
+                        label: "Inject Original Edit",
+                        subLabel:
+                            "Replaces Discord's native Edit action with SilentEdit automatically. When off, adds a 'Silent Edit' button next to Edit.",
+                        value: overrideNativeEdit,
+                        onValueChange: (val: boolean) => setField({ overrideNativeEdit: val }),
+                    }),
+                    jsx(TableSwitchRow, {
+                        icon: TableRowAssetIcon
+                            ? jsx(TableRowAssetIcon, { name: "ChatIcon" })
+                            : undefined,
+                        label: "Show 'Silent Edit' button next to Edit",
+                        subLabel:
+                            "Opens Discord's message editor and sends the edited text silently using nonce replacement.",
+                        value: showSilentEditButton,
+                        onValueChange: (val: boolean) => setField({ showSilentEditButton: val }),
+                    }),
+                    jsx(TableSwitchRow, {
+                        icon: TableRowAssetIcon
+                            ? jsx(TableRowAssetIcon, { name: "LinkIcon" })
+                            : undefined,
+                        label: "Preserve replies, mentions & flags",
+                        subLabel:
+                            "Fetches the original message to keep message_reference, allowed_mentions, and flags intact.",
+                        value: preserveReplyAndFlags,
+                        onValueChange: (val: boolean) => setField({ preserveReplyAndFlags: val }),
+                    }),
+                    jsx(TableSwitchRow, {
+                        icon: TableRowAssetIcon
+                            ? jsx(TableRowAssetIcon, { name: "ImageIcon" })
+                            : undefined,
+                        label: "Parse .filename attachments",
+                        subLabel:
+                            "Turns `.filename <uploaded_path>` tokens in Silent Edit text into attachments (up to 10).",
+                        value: parseFilenameAttachments,
+                        onValueChange: (val: boolean) => setField({ parseFilenameAttachments: val }),
+                    }),
+                ],
+            }),
+            jsxs(TableRowGroup, {
+                title: "SilentWipe Menu & Delete",
                 children: [
                     jsx(TableSwitchRow, {
                         icon: TableRowAssetIcon
                             ? jsx(TableRowAssetIcon, { name: "TrashIcon" })
                             : undefined,
-                        label: "Show separate SilentWipe button",
+                        label: "Show SilentWipe action group",
                         subLabel:
-                            "Adds SilentWipe (Edit + Delete) and SilentEdit Only buttons at the top of the message menu.",
+                            "Adds SilentWipe (Edit + Delete) and Quick Placeholder Replace buttons at the top of the message menu.",
                         value: showSeparateButton,
                         onValueChange: (val: boolean) => setField({ showSeparateButton: val }),
                     }),
@@ -448,7 +722,7 @@ function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStora
                 ],
             }),
             jsxs(TableRowGroup, {
-                title: "Behavior",
+                title: "Wipe Behavior",
                 children: [
                     jsx(TableSwitchRow, {
                         icon: TableRowAssetIcon
@@ -484,7 +758,7 @@ function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStora
                             ? jsx(TableRowAssetIcon, { name: "CircleCheckIcon" })
                             : undefined,
                         label: "Status toast",
-                        subLabel: "Shows a brief notification when a message is silently wiped.",
+                        subLabel: "Shows a brief notification when a message is silently edited or wiped.",
                         value: showToast,
                         onValueChange: (val: boolean) => setField({ showToast: val }),
                     }),
@@ -556,6 +830,7 @@ export default plugin({
     }) {
         isStopped = false;
         runtimeStorage = jsonStorage;
+        pendingSilentEditId = null;
         const { finders } = valenced.modules;
         const { instead, before, after } = valenced.patcher;
         const { withName, withProps } = finders.filters;
@@ -568,6 +843,7 @@ export default plugin({
 
         cleanup(() => {
             isStopped = true;
+            pendingSilentEditId = null;
         });
 
         // 1. Locate Discord's authenticated internal HTTP client
@@ -578,11 +854,20 @@ export default plugin({
                 }
             })
         );
-
-        // 2. Intercept Discord's default deleteMessage when "Replace default Delete button" is enabled
         cleanup(
-            finders.getModules(withProps("deleteMessage", "editMessage"), (actions: any) => {
-                if (typeof actions?.deleteMessage !== "function") return;
+            finders.getModules(withProps("getAPIBaseURL", "get", "post"), (http: any) => {
+                if (!runtimeHTTP && http?.post && http?.del) {
+                    runtimeHTTP = http;
+                }
+            })
+        );
+
+        // 2. Patch MessageActionCreators (both editMessage from Loki-vtx SilentEdit & deleteMessage for SilentWipe)
+        const patchMessageActions = (actions: any) => {
+            if (!actions || typeof actions !== "object" || patchedActionOwners.has(actions)) return;
+            patchedActionOwners.add(actions);
+
+            if (typeof actions.deleteMessage === "function") {
                 cleanup(
                     instead(actions, "deleteMessage", function (this: any, args: any[], orig: any) {
                         if (!getConfig().replaceDefaultDelete) {
@@ -604,8 +889,54 @@ export default plugin({
                         return undefined;
                     })
                 );
-            })
-        );
+            }
+
+            if (typeof actions.editMessage === "function") {
+                cleanup(
+                    instead(actions, "editMessage", async function (this: any, args: any[], orig: any) {
+                        const [channelId, messageId, reqData] = args;
+                        const cfg = getConfig();
+                        if (!cfg.overrideNativeEdit && pendingSilentEditId !== String(messageId)) {
+                            return Reflect.apply(orig, this, args);
+                        }
+                        pendingSilentEditId = null;
+
+                        if (!channelId || !messageId) {
+                            return Reflect.apply(orig, this, args);
+                        }
+                        const meId = getCurrentUserId();
+                        const localMsg = getMessage(String(channelId), String(messageId));
+                        if (localMsg && meId && !isEditableUserMessage(localMsg, meId)) {
+                            return Reflect.apply(orig, this, args);
+                        }
+
+                        try {
+                            const text = typeof reqData?.content === "string" ? reqData.content : "";
+                            const response = await executeSilentEdit(
+                                String(channelId),
+                                String(messageId),
+                                text
+                            );
+                            if (!response) {
+                                return Reflect.apply(orig, this, args);
+                            }
+                            notify("SILENTWIPE_EDIT_OK", "Message silently edited.");
+                            return response;
+                        } catch (err: any) {
+                            notify(
+                                "SILENTWIPE_EDIT_FAIL",
+                                "SilentEdit Error: " + (err?.body?.message || err?.message || String(err)),
+                                "failure"
+                            );
+                            return Reflect.apply(orig, this, args);
+                        }
+                    })
+                );
+            }
+        };
+
+        cleanup(finders.getModules(withProps("deleteMessage", "editMessage"), patchMessageActions));
+        cleanup(finders.getModules(withProps("editMessage", "startEditMessage"), patchMessageActions));
 
         // 3. Action sheet hook A: LongPressMessageActionSheet (with required returnNamespace: true)
         cleanup(
@@ -615,6 +946,7 @@ export default plugin({
                     if (!mod || typeof mod.default !== "function") return;
                     cleanup(
                         instead(mod, "default", (args: any[], Sheet: any) => {
+                            pendingSilentEditId = null;
                             const tree = Reflect.apply(Sheet, undefined, args);
                             try {
                                 const first = args?.[0] ?? {};
@@ -632,7 +964,12 @@ export default plugin({
 
         // 4. Action sheet hook B: Lazy MessageLongPressActionSheet via ActionSheetActionCreators.openLazy
         const ActionSheetActionCreators = valenced.discord.actions?.ActionSheetActionCreators;
-        if (ActionSheetActionCreators && typeof ActionSheetActionCreators.openLazy === "function" && typeof before === "function" && typeof after === "function") {
+        if (
+            ActionSheetActionCreators &&
+            typeof ActionSheetActionCreators.openLazy === "function" &&
+            typeof before === "function" &&
+            typeof after === "function"
+        ) {
             cleanup(
                 before(ActionSheetActionCreators, "openLazy", (args: any[]) => {
                     try {
@@ -640,6 +977,7 @@ export default plugin({
                         if (key !== "MessageLongPressActionSheet" || !sheetPromise?.then) {
                             return args;
                         }
+                        pendingSilentEditId = null;
                         sheetPromise.then((mod: any) => {
                             if (isStopped || !mod?.default) return;
                             try {
@@ -705,6 +1043,8 @@ export default plugin({
     },
     stop() {
         isStopped = true;
+        pendingSilentEditId = null;
+        patchedActionOwners = new WeakSet<object>();
         activeIds.clear();
         runtimeHTTP = null;
         runtimeStorage = null;

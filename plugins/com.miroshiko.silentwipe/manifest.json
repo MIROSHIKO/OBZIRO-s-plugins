@@ -2,11 +2,11 @@
   "format": 1,
   "id": "com.miroshiko.silentwipe",
   "name": "SilentWipe",
-  "description": "SilentEdit (nonce replacement) and auto-delete for your own messages, with customizable placeholder and rate-limit safety.",
+  "description": "SilentEdit (Loki-vtx edit system with nonce replacement, reply/flags preservation & .filename attachments) combined with SilentWipe auto-delete for Valenced Mobile.",
   "icon": "TrashIcon",
   "author": "MIROSHIKO",
-  "contributors": [],
-  "version": "1.0.4",
+  "contributors": ["Loki-vtx"],
+  "version": "1.0.5",
   "dependencies": {
     "valenced.api": {
       "version": ">=1 <2"

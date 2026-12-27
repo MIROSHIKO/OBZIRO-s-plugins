@@ -201,6 +201,41 @@ export function SettingsView({
             </p>
           </button>
         </div>
+
+        <div className="divide-y divide-white/8 rounded-xl border border-white/8 bg-[#12151c] px-4">
+          <ToggleSwitch
+            id="toggle-override-native-edit"
+            checked={settings.overrideNativeEdit}
+            onChange={(v) => onUpdate({ overrideNativeEdit: v })}
+            label="استبدال التعديل الأصلي (Inject Original Edit)"
+            description="يجعل زر التعديل الافتراضي في ديسكورد ينفذ SilentEdit تلقائياً (من نظام dev.loki-vtx.SilentEdit)."
+            accentHex={accent.hex}
+          />
+          <ToggleSwitch
+            id="toggle-silent-edit-button"
+            checked={settings.showSilentEditButton}
+            onChange={(v) => onUpdate({ showSilentEditButton: v })}
+            label="إظهار زر Silent Edit بجانب زر Edit"
+            description="عند إيقاف الاستبدال التلقائي، يضيف زر Silent Edit لفتح محرر ديسكورد وإرسال التعديل سراً."
+            accentHex={accent.hex}
+          />
+          <ToggleSwitch
+            id="toggle-preserve-reply-flags"
+            checked={settings.preserveReplyAndFlags}
+            onChange={(v) => onUpdate({ preserveReplyAndFlags: v })}
+            label="حفظ الردود والمنشن والـ Flags"
+            description="يجلب الرسالة الأصلية قبل الاستبدال للحفاظ على message_reference وallowed_mentions وflags."
+            accentHex={accent.hex}
+          />
+          <ToggleSwitch
+            id="toggle-parse-filename"
+            checked={settings.parseFilenameAttachments}
+            onChange={(v) => onUpdate({ parseFilenameAttachments: v })}
+            label="دعم المرفقات بصيغة .filename"
+            description="يحوّل صيغة .filename <path> داخل التعديل السري إلى مرفقات (حتى 10 ملفات)."
+            accentHex={accent.hex}
+          />
+        </div>
       </section>
 
       {/* Section 1: Placeholder */}

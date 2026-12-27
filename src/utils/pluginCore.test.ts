@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS,
   applySilentEdit,
   buildLoggerEvent,
+  buildSilentEditPayload,
   computeWipeDelay,
   describeMarkdownAppearance,
   generatePluginIndexTsx,
@@ -13,6 +14,7 @@ import {
   generateSettingsJson,
   getEligibleBulkIds,
   parseGithubRepoInput,
+  parseSilentEditAttachments,
   sanitizeSettings,
   validatePlaceholder,
   type SimMessage,
@@ -144,17 +146,67 @@ test("overwrite vs cache logger modes and SilentEdit nonce replacement work accu
   assert.equal(directDelete.originalExposed, true);
 });
 
-test("code generators emit hardened Valenced Mobile plugin code and manifest", () => {
+test("Loki-vtx SilentEdit attachment parser and payload builder preserve reply metadata and flags", () => {
+  const parsed = parseSilentEditAttachments(
+    "Updated caption .filename uploads/folder/photo.png .filename clips/demo.mp4"
+  );
+  assert.equal(parsed.content, "Updated caption");
+  assert.equal(parsed.attachments?.length, 2);
+  assert.deepEqual(parsed.attachments?.[0], {
+    id: "0",
+    filename: "photo.png",
+    uploaded_filename: "uploads/folder/photo.png",
+  });
+
+  // Enforces max 10 attachments like Loki-vtx
+  const many = Array.from({ length: 12 }, (_, i) => `.filename a/f${i}.png`).join(" ");
+  assert.equal(parseSilentEditAttachments(many).attachments?.length, 10);
+
+  const payload = buildSilentEditPayload({
+    messageId: "123456789",
+    rawText: "New text .filename img/shot.webp",
+    flags: 4096,
+    messageReference: {
+      message_id: "111",
+      channel_id: "222",
+      guild_id: "333",
+    },
+    repliedUserId: "999",
+    mentionIds: ["999"],
+    preserveReplyAndFlags: true,
+    parseFilenameAttachments: true,
+  });
+
+  assert.equal(payload.content, "New text");
+  assert.equal(payload.nonce, "123456789");
+  assert.equal(payload.flags, 4096);
+  assert.equal(payload.mobile_network_type, "wifi");
+  assert.deepEqual(payload.allowed_mentions, {
+    replied_user: true,
+    parse: ["users", "roles", "everyone"],
+  });
+  assert.deepEqual(payload.message_reference, {
+    message_id: "111",
+    channel_id: "222",
+    guild_id: "333",
+  });
+});
+
+test("code generators emit hardened Valenced Mobile plugin code with Loki-vtx SilentEdit", () => {
   const custom = sanitizeSettings({
     placeholder: "·",
     delayMs: 900,
     doublePass: true,
+    overrideNativeEdit: true,
     hotkey: "Alt+D",
     menuAccent: "emerald",
   });
-
   const indexTs = generatePluginIndexTsx(custom);
   assert.ok(indexTs.includes('editMethod: "nonce"'));
+  assert.ok(indexTs.includes("overrideNativeEdit: true"));
+  assert.ok(indexTs.includes("executeSilentEdit"));
+  assert.ok(indexTs.includes("buildSilentEditBody"));
+  assert.ok(indexTs.includes("parseAttachments"));
   assert.ok(indexTs.includes("sendMessageWithNonce"));
   assert.ok(indexTs.includes('placeholder: "·"'));
   assert.ok(indexTs.includes("delayMs: 900"));
@@ -171,6 +223,7 @@ test("code generators emit hardened Valenced Mobile plugin code and manifest", (
 
   const json = JSON.parse(generateSettingsJson(custom));
   assert.equal(json.config.editMethod, "nonce");
+  assert.equal(json.config.overrideNativeEdit, true);
   assert.equal(json.config.placeholder, "·");
   assert.equal(json.config.delayMs, 900);
   assert.equal(json.config.doublePass, true);
@@ -195,7 +248,6 @@ test("parseGithubRepoInput and Valenced Mobile manifest/readme generators build 
   const parsedShort = parseGithubRepoInput("MIROSHIKO/OBZIRO-s-plugins");
   assert.equal(parsedShort.valid, true);
   assert.equal(parsedShort.slug, "MIROSHIKO/OBZIRO-s-plugins");
-
   assert.equal(parseGithubRepoInput("not-a-valid-repo").valid, false);
 
   const manifest = JSON.parse(
@@ -203,12 +255,18 @@ test("parseGithubRepoInput and Valenced Mobile manifest/readme generators build 
   );
   assert.equal(manifest.format, 1);
   assert.equal(manifest.id, "com.miroshiko.silentwipe");
+  assert.equal(manifest.version, "1.0.5");
   assert.equal(manifest.author, "MIROSHIKO");
+  assert.deepEqual(manifest.contributors, ["Loki-vtx"]);
   assert.equal(manifest.dependencies["valenced.api"].version, ">=1 <2");
   assert.equal(manifest.dependencies.discord.version, "*");
   assert.equal(manifest.dist.script, "index.js");
 
+  const menuPreview = JSON.parse(generatePluginMenuTsx(DEFAULT_SETTINGS));
+  assert.equal(menuPreview.id, "com.miroshiko.silentwipe");
+
   const readme = generateRepoReadmeMd(DEFAULT_SETTINGS, "MIROSHIKO/OBZIRO-s-plugins");
   assert.ok(readme.includes("https://miroshiko.github.io/OBZIRO-s-plugins/"));
   assert.ok(readme.includes("valenced-plugin-template"));
+  assert.ok(readme.includes("dev.loki-vtx.SilentEdit"));
 });

@@ -250,6 +250,14 @@ export function FloatingMenuModal({
 
             <div className="mt-2 divide-y divide-white/6">
               <ToggleSwitch
+                id="modal-override-native"
+                checked={settings.overrideNativeEdit}
+                onChange={(v) => onUpdateSettings({ overrideNativeEdit: v })}
+                label="استبدال التعديل الأصلي بـ SilentEdit"
+                description="يجعل Edit الافتراضي يحفظ الردود ويستبدل بـ nonce دون (edited)."
+                accentHex={accent.hex}
+              />
+              <ToggleSwitch
                 id="modal-double-pass"
                 checked={settings.doublePass}
                 onChange={(v) => onUpdateSettings({ doublePass: v })}

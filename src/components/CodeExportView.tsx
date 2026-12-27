@@ -78,7 +78,7 @@ export function CodeExportView({
         name: "index.ts",
         path: `plugins/${VALENCED_PLUGIN_ID}/js/index.ts`,
         description:
-          "نقطة دخول JS-only التي تدمج SilentEdit (sendMessageWithNonce) مع الحذف التلقائي للأصل والبديل، ويجمعها قالب valenced-plugin-template إلى index.js.",
+          "نقطة دخول JS-only التي تدمج نظام التعديل السري من dev.loki-vtx.SilentEdit (اعتراض editMessage، حفظ الردود وflags، ودعم .filename) مع الحذف التلقائي، ويجمعها القالب إلى index.js.",
         content: generatePluginIndexTsx(settings),
         mime: "text/typescript;charset=utf-8",
       },

@@ -6,6 +6,10 @@ export type HotkeyOption = "Shift+Backspace" | "Alt+D" | "Ctrl+Shift+X" | "Alt+W
 
 export interface PluginSettings {
   editMethod: EditMethod;
+  overrideNativeEdit: boolean;
+  showSilentEditButton: boolean;
+  preserveReplyAndFlags: boolean;
+  parseFilenameAttachments: boolean;
   placeholder: string;
   secondaryPlaceholder: string;
   delayMs: number;
@@ -30,6 +34,12 @@ export interface PlaceholderPreset {
   description: string;
 }
 
+export interface SilentEditAttachment {
+  id: string;
+  filename: string;
+  uploaded_filename: string;
+}
+
 export interface SimMessage {
   id: string;
   author: string;
@@ -42,6 +52,12 @@ export interface SimMessage {
   timestamp: string;
   edited: boolean;
   pinned?: boolean;
+  replyTo?: {
+    messageId: string;
+    author: string;
+    content: string;
+  };
+  attachments?: SilentEditAttachment[];
   phase: WipePhase;
   phaseDurationMs?: number;
 }
@@ -62,6 +78,10 @@ export interface LoggerEvent {
 
 export const DEFAULT_SETTINGS: PluginSettings = {
   editMethod: "nonce",
+  overrideNativeEdit: false,
+  showSilentEditButton: true,
+  preserveReplyAndFlags: true,
+  parseFilenameAttachments: true,
   placeholder: "** **",
   secondaryPlaceholder: "\u200b",
   delayMs: 450,
@@ -227,16 +247,87 @@ export function getEligibleBulkIds(
     .map((m) => m.id);
 }
 
+const FILENAME_PATTERN = /\.filename\s+(\S+)/g;
+
+export function parseSilentEditAttachments(text: string): {
+  content: string;
+  attachments?: SilentEditAttachment[];
+} {
+  const matches = [...text.matchAll(FILENAME_PATTERN)].slice(0, 10);
+  if (matches.length === 0) return { content: text };
+  const attachments: SilentEditAttachment[] = matches.map((match, index) => {
+    const uploadedFilename = match[1];
+    const filename = uploadedFilename.split("/").pop() || "image.png";
+    return {
+      id: String(index),
+      filename,
+      uploaded_filename: uploadedFilename,
+    };
+  });
+  return {
+    content: text.replace(FILENAME_PATTERN, "").trim(),
+    attachments,
+  };
+}
+
+export function buildSilentEditPayload(opts: {
+  messageId: string;
+  rawText: string;
+  flags?: number;
+  messageReference?: { message_id: string; channel_id: string; guild_id?: string };
+  repliedUserId?: string;
+  mentionIds?: string[];
+  preserveReplyAndFlags?: boolean;
+  parseFilenameAttachments?: boolean;
+}): Record<string, unknown> {
+  const preserve = opts.preserveReplyAndFlags !== false;
+  const parseFiles = opts.parseFilenameAttachments !== false;
+  const { content, attachments } = parseFiles
+    ? parseSilentEditAttachments(opts.rawText)
+    : { content: opts.rawText, attachments: undefined };
+
+  const body: Record<string, unknown> = {
+    content,
+    nonce: opts.messageId,
+    tts: false,
+    flags: preserve ? (opts.flags ?? 0) : 0,
+    mobile_network_type: "wifi",
+  };
+
+  if (attachments && attachments.length > 0) {
+    body.attachments = attachments;
+  }
+
+  if (preserve && opts.messageReference) {
+    body.message_reference = {
+      message_id: opts.messageReference.message_id,
+      channel_id: opts.messageReference.channel_id,
+      guild_id: opts.messageReference.guild_id,
+    };
+    const hasPing = opts.repliedUserId
+      ? Boolean(opts.mentionIds?.some((id) => String(id) === String(opts.repliedUserId)))
+      : false;
+    body.allowed_mentions = {
+      replied_user: hasPing,
+      parse: ["users", "roles", "everyone"],
+    };
+  }
+
+  return body;
+}
+
 export function applySilentEdit(
   message: SimMessage,
-  placeholder: string,
+  nextContent: string,
   nextPhase: WipePhase,
   durationMs?: number,
-  editMethod: EditMethod = "patch"
+  editMethod: EditMethod = "patch",
+  attachments?: SilentEditAttachment[]
 ): SimMessage {
   return {
     ...message,
-    content: placeholder,
+    content: nextContent,
+    attachments: attachments ?? message.attachments,
     // SilentEdit (nonce replacement) swaps visually without emitting MESSAGE_UPDATE or (edited)
     edited: editMethod === "patch",
     phase: nextPhase,
@@ -341,6 +432,10 @@ export function sanitizeSettings(raw: Partial<PluginSettings>): PluginSettings {
   return {
     ...merged,
     editMethod: validEditMethod,
+    overrideNativeEdit: Boolean(merged.overrideNativeEdit),
+    showSilentEditButton: merged.showSilentEditButton !== false,
+    preserveReplyAndFlags: merged.preserveReplyAndFlags !== false,
+    parseFilenameAttachments: merged.parseFilenameAttachments !== false,
     placeholder:
       typeof merged.placeholder === "string" && validatePlaceholder(merged.placeholder).valid
         ? merged.placeholder
@@ -431,9 +526,11 @@ export function generatePluginIndexTsx(settings: PluginSettings): string {
  * Entry point: plugins/${VALENCED_PLUGIN_ID}/js/index.ts
  * Bundles via valenced-plugin-template -> dist/index.js (declared in manifest.json "dist.script")
  *
- * Account Safety Notes:
- * - No external network calls (no fetch/webhooks/telemetry), no token reads.
- * - Acts ONLY on the current user's own default (0) or reply (19) messages.
+ * Integrated Edit System (ported from dev.loki-vtx.SilentEdit):
+ * - Intercepts MessageActionCreators.editMessage (overrideNativeEdit or "Silent Edit" row next to Edit).
+ * - Fetches original message via GET /channels/:id/messages?limit=1&around=:id to preserve flags & reply metadata.
+ * - Parses \`.filename <path>\` attachment tokens (up to 10 attachments).
+ * - Sends POST with \`nonce: messageId\`, \`mobile_network_type: "wifi"\`, then deletes original message.
  * - Enforces safe minimum timing floors (250ms edit->delete, 1000ms bulk gap, max 10 bulk).
  * - Handles Discord HTTP 429 retry_after backoff and stops immediately on 401/403/404.
  * - Cancels any active queue cleanly when the plugin unloads/stops.
@@ -443,6 +540,10 @@ export type EditMethod = "nonce" | "patch";
 
 export interface SilentWipeConfig {
     editMethod: EditMethod;
+    overrideNativeEdit: boolean;
+    showSilentEditButton: boolean;
+    preserveReplyAndFlags: boolean;
+    parseFilenameAttachments: boolean;
     placeholder: string;
     secondaryPlaceholder: string;
     delayMs: number;
@@ -459,6 +560,10 @@ export interface SilentWipeConfig {
 
 export const DEFAULT_CONFIG: SilentWipeConfig = {
     editMethod: "${settings.editMethod}",
+    overrideNativeEdit: ${settings.overrideNativeEdit},
+    showSilentEditButton: ${settings.showSilentEditButton},
+    preserveReplyAndFlags: ${settings.preserveReplyAndFlags},
+    parseFilenameAttachments: ${settings.parseFilenameAttachments},
     placeholder: ${phJson},
     secondaryPlaceholder: ${ph2Json},
     delayMs: ${safeDefaultDelay},
@@ -477,6 +582,7 @@ export const MENU_ACCENT_HEX = "${accent.hex}";
 export const MIN_SAFE_DELAY_MS = 250;
 export const MIN_SAFE_BULK_GAP_MS = 1000;
 export const MAX_SAFE_BULK_COUNT = 10;
+const FILENAME_PATTERN = /\\.filename\\s+(\\S+)/g;
 
 export const PLACEHOLDER_PRESETS = [
     { id: "bold-space", label: "** **", value: "** **" },
@@ -489,15 +595,17 @@ export interface ValencedHostBridge {
     getCurrentUserId(): string | null;
     getMessage(channelId: string, messageId: string): any | null;
     getChannelMessages(channelId: string): any[];
+    fetchMessage?(channelId: string, messageId: string): Promise<any | null>;
     /**
-     * SilentEdit mode: POST /channels/:channelId/messages with { content, nonce: targetMessageId }.
+     * SilentEdit mode (Loki-vtx): POST /channels/:channelId/messages with { content, nonce: targetMessageId, flags, mobile_network_type, message_reference?, attachments? }.
      * Reuses the original message snowflake as \`nonce\` so clients visually replace it
      * without dispatching MESSAGE_UPDATE or adding an (edited) badge.
      */
     sendMessageWithNonce(
         channelId: string,
         content: string,
-        nonce: string
+        nonce: string,
+        extraBody?: Record<string, unknown>
     ): Promise<{ id?: string } | any>;
     /** Classic fallback: PATCH /channels/:channelId/messages/:messageId */
     patchMessage(channelId: string, messageId: string, content: string): Promise<unknown>;
@@ -508,6 +616,7 @@ export interface ValencedHostBridge {
 }
 
 const activeIds = new Set<string>();
+let pendingSilentEditId: string | null = null;
 let bulkCancelRequested = false;
 let bulkRunning = false;
 let config: SilentWipeConfig = { ...DEFAULT_CONFIG };
@@ -524,6 +633,10 @@ export function updateConfig(patch: Partial<SilentWipeConfig>): SilentWipeConfig
     config = {
         ...merged,
         editMethod: merged.editMethod === "patch" ? "patch" : "nonce",
+        overrideNativeEdit: Boolean(merged.overrideNativeEdit),
+        showSilentEditButton: merged.showSilentEditButton !== false,
+        preserveReplyAndFlags: merged.preserveReplyAndFlags !== false,
+        parseFilenameAttachments: merged.parseFilenameAttachments !== false,
         placeholder: getSafePlaceholder(merged.placeholder),
         secondaryPlaceholder: getSafePlaceholder(merged.secondaryPlaceholder),
         delayMs: Math.max(MIN_SAFE_DELAY_MS, Number(merged.delayMs) || MIN_SAFE_DELAY_MS),
@@ -533,6 +646,62 @@ export function updateConfig(patch: Partial<SilentWipeConfig>): SilentWipeConfig
     };
     host?.saveConfig?.(config);
     return getConfig();
+}
+
+export function setPendingSilentEditId(messageId: string | null): void {
+    pendingSilentEditId = messageId;
+}
+
+export function getPendingSilentEditId(): string | null {
+    return pendingSilentEditId;
+}
+
+export function parseAttachments(text: string): { content: string; attachments?: any[] } {
+    const matches = [...text.matchAll(FILENAME_PATTERN)].slice(0, 10);
+    if (matches.length === 0) return { content: text };
+    const attachments = matches.map((match, index) => {
+        const uploadedFilename = match[1];
+        const filename = uploadedFilename.split("/").pop() || "image.png";
+        return { id: String(index), filename, uploaded_filename: uploadedFilename };
+    });
+    return {
+        content: text.replace(FILENAME_PATTERN, "").trim(),
+        attachments,
+    };
+}
+
+export function buildSilentEditBody(
+    msg: any,
+    messageId: string,
+    content: string,
+    attachments?: any[]
+): Record<string, unknown> {
+    const body: Record<string, unknown> = {
+        content,
+        nonce: messageId,
+        tts: false,
+        flags: config.preserveReplyAndFlags ? (msg?.flags ?? 0) : 0,
+        mobile_network_type: "wifi",
+    };
+    if (attachments && attachments.length > 0) {
+        body.attachments = attachments;
+    }
+    if (config.preserveReplyAndFlags && msg?.message_reference) {
+        body.message_reference = {
+            message_id: msg.message_reference.message_id,
+            channel_id: msg.message_reference.channel_id,
+            guild_id: msg.message_reference.guild_id,
+        };
+        const repliedUser = msg.referenced_message?.author?.id;
+        const hasPing = repliedUser
+            ? Boolean(msg.mentions?.some((m: any) => String(m.id) === String(repliedUser)))
+            : false;
+        body.allowed_mentions = {
+            replied_user: hasPing,
+            parse: ["users", "roles", "everyone"],
+        };
+    }
+    return body;
 }
 
 export function cancelBulkWipe(): void {
@@ -580,40 +749,51 @@ function isFatalPermissionError(err: any): boolean {
 async function performSilentReplace(
     channelId: string,
     messageId: string,
-    content: string
+    content: string,
+    originalMsg?: any
 ): Promise<string | null> {
     if (!host) return null;
     if (config.editMethod === "nonce") {
-        const sent = await host.sendMessageWithNonce(channelId, content, messageId);
+        const msg =
+            originalMsg ??
+            (await host.fetchMessage?.(channelId, messageId)) ??
+            host.getMessage(channelId, messageId);
+        const body = buildSilentEditBody(msg, messageId, content);
+        const sent = await host.sendMessageWithNonce(channelId, content, messageId, body);
         return typeof sent?.id === "string" && sent.id !== messageId ? sent.id : null;
     }
     await host.patchMessage(channelId, messageId, content);
     return null;
 }
 
-export async function silentEditOnly(channelId: string, messageId: string): Promise<boolean> {
+/** Loki-vtx interactive SilentEdit handler (intercepts editMessage when overrideNativeEdit or pendingSilentEditId matches) */
+export async function executeSilentEdit(
+    channelId: string,
+    messageId: string,
+    rawText: string
+): Promise<boolean> {
     if (!host) return false;
     const meId = host.getCurrentUserId();
-    const message = host.getMessage(channelId, messageId);
-    if (!meId || !isEditableUserMessage(message, meId)) return false;
+    const msg = (await host.fetchMessage?.(channelId, messageId)) ?? host.getMessage(channelId, messageId);
+    if (!msg || !meId || !isEditableUserMessage(msg, meId)) return false;
 
     try {
-        const replacementId = await performSilentReplace(
-            channelId,
-            messageId,
-            getSafePlaceholder(config.placeholder)
-        );
-        // Clean up the original server-side message so reloading does not restore it
-        if (config.editMethod === "nonce" && replacementId) {
-            await sleep(Math.max(MIN_SAFE_DELAY_MS, 250));
-            await host.deleteMessage(channelId, messageId);
-        }
-        if (config.showToast) host.notify?.("تم التعديل الصامت بنجاح", "success");
+        const { content, attachments } = config.parseFilenameAttachments
+            ? parseAttachments(rawText)
+            : { content: rawText, attachments: undefined };
+        const body = buildSilentEditBody(msg, messageId, content, attachments);
+        await host.sendMessageWithNonce(channelId, content, messageId, body);
+        await host.deleteMessage(channelId, messageId);
+        if (config.showToast) host.notify?.("تم التعديل السري بنجاح (SilentEdit)", "success");
         return true;
     } catch {
-        if (config.showToast) host.notify?.("تعذّر تعديل الرسالة", "error");
+        if (config.showToast) host.notify?.("تعذّر التعديل السري", "error");
         return false;
     }
+}
+
+export async function silentEditOnly(channelId: string, messageId: string): Promise<boolean> {
+    return executeSilentEdit(channelId, messageId, getSafePlaceholder(config.placeholder));
 }
 
 export async function silentWipeMessage(
@@ -631,10 +811,15 @@ export async function silentWipeMessage(
     activeIds.add(messageId);
     const createdIds: string[] = [];
     try {
+        const originalMsg = config.preserveReplyAndFlags
+            ? ((await host.fetchMessage?.(channelId, messageId)) ?? message)
+            : message;
+
         const rep1 = await performSilentReplace(
             channelId,
             messageId,
-            getSafePlaceholder(config.placeholder)
+            getSafePlaceholder(config.placeholder),
+            originalMsg
         );
         if (rep1) createdIds.push(rep1);
         await sleep(getWaitTime());
@@ -643,7 +828,8 @@ export async function silentWipeMessage(
             const rep2 = await performSilentReplace(
                 channelId,
                 messageId,
-                getSafePlaceholder(config.secondaryPlaceholder)
+                getSafePlaceholder(config.secondaryPlaceholder),
+                originalMsg
             );
             if (rep2) createdIds.push(rep2);
             await sleep(Math.max(MIN_SAFE_DELAY_MS, Math.floor(getWaitTime() * 0.7)));
@@ -726,9 +912,6 @@ export async function bulkSilentWipe(channelId: string, count: number): Promise<
     return wiped;
 }
 
-// Adapter hookup for Valenced Mobile (valenced-types).
-// Bind your Valenced runtime API helpers (RestAPI / MessageStore / UserStore / Toast)
-// inside onLoad() once compiled with valenced-plugin-template + valenced-plugin-cli.
 export function registerHostBridge(bridge: ValencedHostBridge): void {
     host = bridge;
     const saved = host.loadConfig?.();
@@ -743,6 +926,7 @@ export default {
     },
     onUnload() {
         cancelBulkWipe();
+        pendingSilentEditId = null;
         activeIds.clear();
         host = null;
     },
@@ -762,11 +946,11 @@ export function generateValencedManifestJson(
       format: 1,
       id: VALENCED_PLUGIN_ID,
       name: "SilentWipe",
-      description: `SilentEdit (nonce replacement) and auto-delete for your own messages with placeholder (${settings.placeholder}) and rate-limit safety.`,
+      description: `SilentEdit (Loki-vtx edit system with nonce replacement, reply/flags preservation & .filename attachments) combined with auto-delete using placeholder (${settings.placeholder}).`,
       icon: "TrashIcon",
       author,
-      contributors: [],
-      version: "1.0.1",
+      contributors: ["Loki-vtx"],
+      version: "1.0.5",
       dependencies: {
         "valenced.api": {
           version: ">=1 <2",
@@ -791,7 +975,7 @@ export function generateRepoConfigJson(_repoInput: string): string {
       description: "Clean, lightweight plugins for Valenced Mobile by MIROSHIKO.",
       channels: {
         [VALENCED_PLUGIN_ID]: {
-          latest: "1.0.1",
+          latest: "1.0.5",
         },
       },
     },
@@ -848,8 +1032,9 @@ ${pagesUrl}
 2. أضف بداخله ملف \`manifest.json\` (\`"format": 1\`) وملف \`js/index.ts\`.
 3. اعمل Push إلى \`https://github.com/${slug}\` وسيبنيها القالب تلقائياً لتظهر داخل Valenced.
 
-## الأمان والحماية المدمجة داخل SilentWipe
+## الأمان والحماية المدمجة داخل SilentWipe + SilentEdit
 
+- يدمج نظام التعديل السري من \`dev.loki-vtx.SilentEdit\` (\`editMessage\` hook + زر \`Silent Edit\` بجانب Edit + حفظ \`message_reference\` و\`flags\` + دعم \`.filename <path>\`).
 - الإعداد الافتراضي للتعديل الصامت: \`${settings.placeholder}\` مع مهلة آمنة \`${Math.max(250, settings.delayMs)}ms\`.
 - لا توجد أي اتصالات خارجية (\`fetch\` / webhooks / telemetry) أو قراءة لتوكن الحساب.
 - يعمل فقط على رسائلك العادية (\`0\`) والردود (\`19\`)، ويتجاهل رسائل النظام والمثبتة.
@@ -864,6 +1049,10 @@ export function generateSettingsJson(settings: PluginSettings): string {
       target: "Valenced Mobile (Android / iOS)",
       config: {
         editMethod: settings.editMethod,
+        overrideNativeEdit: settings.overrideNativeEdit,
+        showSilentEditButton: settings.showSilentEditButton,
+        preserveReplyAndFlags: settings.preserveReplyAndFlags,
+        parseFilenameAttachments: settings.parseFilenameAttachments,
         placeholder: settings.placeholder,
         secondaryPlaceholder: settings.secondaryPlaceholder,
         delayMs: Math.max(250, settings.delayMs),

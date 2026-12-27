@@ -22,6 +22,7 @@ import {
   formatPlaceholderDisplay,
   generatePluginIndexTsx,
   getEligibleBulkIds,
+  parseSilentEditAttachments,
   sanitizeSettings,
 } from "./utils/pluginCore";
 import { createInitialLogs, createInitialMessages } from "./data/seedMessages";
@@ -209,6 +210,45 @@ export default function App() {
           cfg.editMethod === "nonce"
             ? `استبدال SilentEdit (nonce) إلى ${formatPlaceholderDisplay(placeholder)} بدون علامة تعديل`
             : `تم التعديل الصامت إلى ${formatPlaceholderDisplay(placeholder)}`
+        );
+      }
+    },
+    [appendLog, notify]
+  );
+
+  const handleInteractiveSilentEdit = useCallback(
+    (messageId: string, rawText: string) => {
+      const target = messagesRef.current.find((m) => m.id === messageId);
+      if (!target || target.phase !== "idle") return;
+      const cfg = settingsRef.current;
+      const prevContent = target.content;
+      const parsed = cfg.parseFilenameAttachments
+        ? parseSilentEditAttachments(rawText)
+        : { content: rawText, attachments: undefined };
+      const nextContent = parsed.content || (parsed.attachments?.length ? "" : target.content);
+      const updated = applySilentEdit(
+        target,
+        nextContent,
+        "idle",
+        undefined,
+        cfg.editMethod,
+        parsed.attachments
+      );
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
+      appendLog(
+        buildLoggerEvent(
+          cfg.editMethod === "nonce" ? "NONCE_REPLACE" : "UPDATE",
+          updated,
+          loggerModeRef.current,
+          formatClock(),
+          prevContent
+        )
+      );
+      if (cfg.showToast) {
+        notify(
+          cfg.editMethod === "nonce"
+            ? "تم التعديل السري (SilentEdit nonce) مع حفظ الرد وبدون علامة تعديل"
+            : "تم تعديل الرسالة عبر PATCH"
         );
       }
     },
@@ -469,6 +509,7 @@ export default function App() {
             onSendMessage={handleSendMessage}
             onSilentWipe={handleSilentWipe}
             onSilentEditOnly={handleSilentEditOnly}
+            onInteractiveSilentEdit={handleInteractiveSilentEdit}
             onNormalDelete={handleNormalDelete}
             onRunBulkWipe={handleRunBulkWipe}
             onResetDemo={handleResetDemo}

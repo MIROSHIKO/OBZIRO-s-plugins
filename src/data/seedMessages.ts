@@ -53,6 +53,11 @@ export function createInitialMessages(): SimMessage[] {
       originalContent: "اوه فعلاً نسيت، هحذف الرسالة الجاية بـ SilentWipe.",
       timestamp: "21:14:51",
       edited: false,
+      replyTo: {
+        messageId: "msg-3",
+        author: "سارة",
+        content: "تمام وصلت، خلي بالك إن القناة فيها بوت لوج للمحذوفات.",
+      },
       phase: "idle",
     },
     {
