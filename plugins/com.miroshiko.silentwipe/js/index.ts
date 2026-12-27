@@ -22,7 +22,7 @@ export interface SilentWipeConfig {
     showToast: boolean;
 }
 
-export const DEFAULT_CONFIG: SilentWipeConfig = {
+const DEFAULT_CONFIG: SilentWipeConfig = {
     editMethod: "nonce",
     placeholder: "** **",
     secondaryPlaceholder: "\u200b",
@@ -33,7 +33,7 @@ export const DEFAULT_CONFIG: SilentWipeConfig = {
     showToast: true,
 };
 
-export const MIN_SAFE_DELAY_MS = 250;
+const MIN_SAFE_DELAY_MS = 250;
 
 interface DiscordHTTP {
     post(opts: { url: string; body?: Record<string, unknown> }): Promise<{ body?: { id?: string } }>;
@@ -141,7 +141,7 @@ async function performSilentReplace(
     return null;
 }
 
-export async function silentEditOnly(channelId: string, messageId: string): Promise<boolean> {
+async function silentEditOnly(channelId: string, messageId: string): Promise<boolean> {
     if (!runtimeHTTP) return false;
     const meId = getCurrentUserId();
     const message = getMessage(channelId, messageId);
@@ -165,7 +165,7 @@ export async function silentEditOnly(channelId: string, messageId: string): Prom
     }
 }
 
-export async function silentWipeMessage(
+async function silentWipeMessage(
     channelId: string,
     messageId: string,
     allowSingleRetryOn429 = true

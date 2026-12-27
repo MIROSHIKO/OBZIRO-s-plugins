@@ -170,7 +170,8 @@ if (existsSync(PLUGINS_DIR)) {
     const esbuildArgs = [
       entry,
       '--bundle',
-      '--format=cjs',
+      '--format=iife',
+      '--global-name=__vp',
       '--platform=neutral',
       '--target=es2020',
       '--minify',
@@ -193,9 +194,9 @@ if (existsSync(PLUGINS_DIR)) {
     }
     const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
     const rawScript = readFileSync(outJs, 'utf8')
-    // Emit the exact Module-shaped IIFE Valenced's plugin loader expects:
-    // (function(e){ Object.defineProperty(e, Symbol.toStringTag, { value: "Module" }); ... return e; })({})
-    const wrappedScript = `(function(exports){var module={exports:exports};${rawScript}\nif(module.exports&&typeof module.exports==="object"&&!(Symbol.toStringTag in module.exports)){Object.defineProperty(module.exports,Symbol.toStringTag,{value:"Module"});}\nreturn module.exports;})({});\n`
+    // Emit the exact Module object Valenced's script.ts evaluates with `return ${script}`:
+    // direct own `default` data property, no CJS getters, no __esModule.
+    const wrappedScript = `(function(e){Object.defineProperty(e,Symbol.toStringTag,{value:"Module"});${rawScript}\nvar o=__vp&&typeof __vp==="object"&&"default"in __vp?__vp.default:__vp;return e.default=o,e})({});\n`
     const scriptBytes = Buffer.from(wrappedScript, 'utf8')
 
     const zipName = `${id}@${version}.zip`
