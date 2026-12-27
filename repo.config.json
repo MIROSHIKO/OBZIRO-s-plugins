@@ -1,0 +1,9 @@
+{
+  "name": "OBZIRO's Plugins",
+  "description": "مستودع إضافات Valanced للموبايل الخاص بـ MIROSHIKO",
+  "channels": {
+    "com.miroshiko.silentwipe": {
+      "latest": "1.0.0"
+    }
+  }
+}

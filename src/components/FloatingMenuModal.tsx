@@ -105,7 +105,11 @@ export function FloatingMenuModal({
                 قائمة SilentWipe السريعة
               </h2>
               <p className="truncate text-xs text-[#8f96a8]">
-                <span>تعديل ثم حذف تلقائي</span>
+                <span>
+                  {settings.editMethod === "nonce"
+                    ? "SilentEdit (Nonce) ← حذف"
+                    : "تعديل PATCH ← حذف"}
+                </span>
                 <span className="mx-1.5" aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">{settings.hotkey}</span>
               </p>
@@ -124,6 +128,40 @@ export function FloatingMenuModal({
 
         {/* Body */}
         <div className="divide-y divide-white/8 px-5">
+          {/* Method toggle */}
+          <div className="py-3.5">
+            <div className="mb-2 flex items-center justify-between text-xs">
+              <span className="font-medium text-[#c5cad6]">طريقة الاستبدال</span>
+              <span className="font-mono text-[11px] text-[#8f96a8]">
+                {settings.editMethod === "nonce" ? "nonce = message.id" : "PATCH"}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/8 bg-[#0e1015] p-1">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ editMethod: "nonce" })}
+                className={`cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  settings.editMethod === "nonce"
+                    ? "bg-[#222736] text-white"
+                    : "text-[#8f96a8] hover:text-white"
+                }`}
+              >
+                SilentEdit (Nonce)
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ editMethod: "patch" })}
+                className={`cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  settings.editMethod === "patch"
+                    ? "bg-[#222736] text-white"
+                    : "text-[#8f96a8] hover:text-white"
+                }`}
+              >
+                تعديل PATCH
+              </button>
+            </div>
+          </div>
+
           {/* Placeholder editor */}
           <div className="py-4">
             <div className="mb-2 flex items-center justify-between gap-2">

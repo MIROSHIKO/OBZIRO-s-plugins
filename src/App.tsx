@@ -48,9 +48,12 @@ function loadInitialSettings(): PluginSettings {
 
 function loadInitialRepo(): string {
   try {
-    return window.localStorage.getItem(REPO_STORAGE_KEY) ?? "";
+    return (
+      window.localStorage.getItem(REPO_STORAGE_KEY) ||
+      "https://github.com/MIROSHIKO/OBZIRO-s-plugins"
+    );
   } catch {
-    return "";
+    return "https://github.com/MIROSHIKO/OBZIRO-s-plugins";
   }
 }
 
@@ -187,15 +190,26 @@ export default function App() {
     (messageId: string) => {
       const target = messagesRef.current.find((m) => m.id === messageId);
       if (!target || target.phase !== "idle") return;
-      const placeholder = settingsRef.current.placeholder;
+      const cfg = settingsRef.current;
+      const placeholder = cfg.placeholder;
       const prevContent = target.content;
-      const updated = applySilentEdit(target, placeholder, "idle");
+      const updated = applySilentEdit(target, placeholder, "idle", undefined, cfg.editMethod);
       setMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
       appendLog(
-        buildLoggerEvent("UPDATE", updated, loggerModeRef.current, formatClock(), prevContent)
+        buildLoggerEvent(
+          cfg.editMethod === "nonce" ? "NONCE_REPLACE" : "UPDATE",
+          updated,
+          loggerModeRef.current,
+          formatClock(),
+          prevContent
+        )
       );
-      if (settingsRef.current.showToast) {
-        notify(`تم التعديل الصامت إلى ${formatPlaceholderDisplay(placeholder)}`);
+      if (cfg.showToast) {
+        notify(
+          cfg.editMethod === "nonce"
+            ? `استبدال SilentEdit (nonce) إلى ${formatPlaceholderDisplay(placeholder)} بدون علامة تعديل`
+            : `تم التعديل الصامت إلى ${formatPlaceholderDisplay(placeholder)}`
+        );
       }
     },
     [appendLog, notify]
@@ -213,30 +227,38 @@ export default function App() {
         const firstWait = computeWipeDelay(cfg.delayMs, cfg.jitterEnabled, cfg.jitterMs);
         const firstPlaceholder = cfg.placeholder;
         const prevContent = original.content;
+        const eventKind = cfg.editMethod === "nonce" ? "NONCE_REPLACE" : "UPDATE";
 
-        // Pass 1: Silent Edit
-        const afterPass1 = applySilentEdit(original, firstPlaceholder, "editing", firstWait);
+        // Pass 1: SilentEdit (nonce replace) or classic PATCH edit
+        const afterPass1 = applySilentEdit(
+          original,
+          firstPlaceholder,
+          "editing",
+          firstWait,
+          cfg.editMethod
+        );
         setMessages((prev) => prev.map((m) => (m.id === messageId ? afterPass1 : m)));
         appendLog(
-          buildLoggerEvent("UPDATE", afterPass1, loggerModeRef.current, formatClock(), prevContent)
+          buildLoggerEvent(eventKind, afterPass1, loggerModeRef.current, formatClock(), prevContent)
         );
         await sleep(firstWait);
 
         let latest = afterPass1;
 
-        // Optional Pass 2: Double-pass Edit
+        // Optional Pass 2: Double-pass replace
         if (cfg.doublePass) {
           const secondWait = Math.max(160, Math.floor(firstWait * 0.6));
           const afterPass2 = applySilentEdit(
             latest,
             cfg.secondaryPlaceholder,
             "editing_pass2",
-            secondWait
+            secondWait,
+            cfg.editMethod
           );
           setMessages((prev) => prev.map((m) => (m.id === messageId ? afterPass2 : m)));
           appendLog(
             buildLoggerEvent(
-              "UPDATE",
+              eventKind,
               afterPass2,
               loggerModeRef.current,
               formatClock(),
@@ -318,7 +340,7 @@ export default function App() {
     try {
       await navigator.clipboard.writeText(generatePluginIndexTsx(settings));
       setCopiedQuick(true);
-      notify("تم نسخ كود index.tsx");
+      notify("تم نسخ كود js/index.ts");
       setTimeout(() => setCopiedQuick(false), 1800);
     } catch {
       setActiveTab("code");

@@ -12,15 +12,16 @@ import {
 } from "lucide-react";
 import {
   type PluginSettings,
+  VALENCED_PLUGIN_ID,
   generatePluginIndexTsx,
-  generatePluginMenuTsx,
-  generateRepoManifestJson,
+  generateRepoConfigJson,
   generateRepoReadmeMd,
   generateSettingsJson,
+  generateValencedManifestJson,
   parseGithubRepoInput,
 } from "../utils/pluginCore";
 
-type ExportFileKey = "manifest" | "index" | "menu" | "readme" | "json";
+type ExportFileKey = "manifest" | "index" | "repoconfig" | "readme" | "json";
 
 interface CodeExportViewProps {
   settings: PluginSettings;
@@ -32,19 +33,23 @@ interface CodeExportViewProps {
 const SAFETY_CHECKS = [
   {
     title: "بدون اتصالات خارجية أو قراءة توكن",
-    detail: "لا يوجد أي استدعاء fetch أو webhook أو وصول لتوكن الحساب — كل العمليات تتم محلياً عبر RestAPI الخاص بديسكورد.",
+    detail:
+      "لا يوجد أي استدعاء fetch أو webhook أو وصول لتوكن الحساب — تعمل الإضافة فقط عبر جسر ValencedHostBridge المحلي داخل تطبيق الموبايل.",
   },
   {
     title: "رسائلك العادية فقط",
-    detail: "يتحقق الكود من author.id === me.id ومن نوع الرسالة (0 عادية أو 19 رد) فلا يمس رسائل النظام أو المثبتة.",
+    detail:
+      "يتحقق الكود من author.id === meId ومن نوع الرسالة (0 عادية أو 19 رد) فلا يمس رسائل النظام أو المثبتة.",
   },
   {
     title: "حماية تلقائية من Rate Limit (429)",
-    detail: "يقرأ retry_after من رد ديسكورد وينتظر بأمان، ويوقف المسح الجماعي فوراً عند 429 المتكرر أو خطأ 403.",
+    detail:
+      "يقرأ retry_after من رد ديسكورد وينتظر بأمان، ويوقف المسح الجماعي فوراً عند 429 المتكرر أو أخطاء 401/403/404.",
   },
   {
     title: "حدود زمنية دنيا وإيقاف فوري",
-    detail: "الحد الأدنى 250ms بين التعديل والحذف، و1000ms بين الرسائل الجماعية، بحد أقصى 10 رسائل، مع إلغاء فوري عند تعطيل الإضافة.",
+    detail:
+      "الحد الأدنى 250ms بين التعديل والحذف، و1000ms بين الرسائل الجماعية، بحد أقصى 10 رسائل، مع إلغاء فوري في onUnload().",
   },
 ];
 
@@ -62,34 +67,33 @@ export function CodeExportView({
   const files = useMemo(
     () => ({
       manifest: {
-        name: "plugins.json",
-        path: "plugins.json",
+        name: "manifest.json",
+        path: `plugins/${VALENCED_PLUGIN_ID}/manifest.json`,
         description:
-          "فهرس المستودع القابل للتوسع — عند إضافة أي إضافة جديدة داخل مجلد plugins/ أضفها هنا لتظهر تلقائياً.",
-        content: generateRepoManifestJson(settings, repoInput),
+          "ملف التعريف الرسمي لإضافة Valenced Mobile (بصيغة format: 1 واعتمادية valenced.api و dist.script).",
+        content: generateValencedManifestJson(settings, repoInput),
         mime: "application/json;charset=utf-8",
       },
       index: {
-        name: "index.tsx",
-        path: "plugins/SilentWipe/index.tsx",
+        name: "index.ts",
+        path: `plugins/${VALENCED_PLUGIN_ID}/js/index.ts`,
         description:
-          "الملف الرئيسي المُحصّن للإضافة (التعديل الصامت، حماية 429، التحقق من نوع الرسالة، وإلغاء المسح عند الإيقاف).",
+          "نقطة دخول JS-only التي تدمج SilentEdit (sendMessageWithNonce) مع الحذف التلقائي للأصل والبديل، ويجمعها قالب valenced-plugin-template إلى index.js.",
         content: generatePluginIndexTsx(settings),
         mime: "text/typescript;charset=utf-8",
       },
-      menu: {
-        name: "SilentWipeMenu.tsx",
-        path: "plugins/SilentWipe/SilentWipeMenu.tsx",
+      repoconfig: {
+        name: "repo.config.json",
+        path: "repo.config.json",
         description:
-          "مكون القائمة المنبثقة الأنيقة داخل ديسكورد مع زر إيقاف فوري للمسح الجماعي.",
-        content: generatePluginMenuTsx(settings),
-        mime: "text/typescript;charset=utf-8",
+          "إعدادات المستودع في جذر قالب valenced-plugin-template لربط القنوات والإصدارات.",
+        content: generateRepoConfigJson(repoInput),
+        mime: "application/json;charset=utf-8",
       },
       readme: {
         name: "README.md",
         path: "README.md",
-        description:
-          "توثيق المستودع مع رابط التثبيت وتفاصيل إضافة إضافات مستقبلية وفحص الأمان.",
+        description: "توثيق المستودع مع خطوات تفعيل GitHub Pages وإضافة الإضافات المستقبلية.",
         content: generateRepoReadmeMd(settings, repoInput),
         mime: "text/markdown;charset=utf-8",
       },
@@ -138,10 +142,10 @@ export function CodeExportView({
       <div className="flex flex-col justify-between gap-4 border-b border-white/8 pb-5 sm:flex-row sm:items-end">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-white">
-            كود الإضافة وربط مستودع GitHub
+            ملفات Valenced Mobile ومستودع GitHub
           </h1>
           <p className="mt-1.5 text-sm text-[#9ca3b5]">
-            جهّز رابط مستودعك لتظهر فيه SilentWipe وأي إضافات جديدة تضيفها مستقبلاً تلقائياً داخل <span className="font-mono text-[#e6e8ef]">plugins.json</span>.
+            مُجهّزة وفق قالب <span className="font-mono text-[#e6e8ef]">valenced-plugin-template</span> الرسمي لإضافات ديسكورد الموبايل (Android / iOS).
           </p>
         </div>
 
@@ -178,18 +182,20 @@ export function CodeExportView({
       {/* GitHub repo URL configurator */}
       <section
         aria-labelledby="repo-builder-heading"
-        className="rounded-xl border border-white/8 bg-[#12151c] p-5 space-y-4"
+        className="space-y-4 rounded-xl border border-white/8 bg-[#12151c] p-5"
       >
-        <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h2 id="repo-builder-heading" className="flex items-center gap-2 text-sm font-semibold text-white">
-              <FolderGit2 className="h-4 w-4 text-[#8b95ff]" />
-              تخصيص روابط مستودع GitHub
-            </h2>
-            <p className="text-xs leading-relaxed text-[#8f96a8]">
-              أدخل رابط المستودع الذي أنشأته (أو صيغة <span className="font-mono text-[#c5cad6]">username/repo</span>) لتحديث روابط <span className="font-mono text-[#c5cad6]">plugins.json</span> و <span className="font-mono text-[#c5cad6]">README.md</span> تلقائياً.
-            </p>
-          </div>
+        <div className="space-y-1">
+          <h2
+            id="repo-builder-heading"
+            className="flex items-center gap-2 text-sm font-semibold text-white"
+          >
+            <FolderGit2 className="h-4 w-4 text-[#8b95ff]" />
+            رابط مستودع Valenced للموبايل
+          </h2>
+          <p className="text-xs leading-relaxed text-[#8f96a8]">
+            Valenced للموبايل يأخذ رابط <span className="font-mono text-[#c5cad6]">GitHub Pages</span> بعد بناء المستودع بقالب{" "}
+            <span className="font-mono text-[#c5cad6]">Valenced/valenced-plugin-template</span> وجعله عاماً (Public).
+          </p>
         </div>
 
         <div className="grid gap-3 md:grid-cols-[1fr_auto]">
@@ -203,24 +209,24 @@ export function CodeExportView({
               dir="ltr"
               value={repoInput}
               onChange={(e) => onRepoInputChange(e.target.value)}
-              placeholder="https://github.com/username/valanced-plugins"
+              placeholder="https://github.com/MIROSHIKO/OBZIRO-s-plugins"
               className="w-full rounded-lg border border-white/10 bg-[#0e1015] px-3.5 py-2.5 font-mono text-xs text-white placeholder-[#5c6375] focus:border-white/25 focus:outline-none"
             />
           </div>
 
-          {parsedRepo.valid && parsedRepo.rawManifestUrl && (
+          {parsedRepo.valid && parsedRepo.githubPagesUrl && (
             <button
               type="button"
               onClick={() =>
                 copyText(
-                  parsedRepo.rawManifestUrl!,
-                  "raw-manifest-url",
-                  "تم نسخ رابط plugins.json الخام"
+                  parsedRepo.githubPagesUrl!,
+                  "pages-url",
+                  "تم نسخ رابط GitHub Pages لإضافته في Valenced"
                 )
               }
               className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-[#1a1f2c] px-4 py-2.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:border-white/25 hover:bg-[#222839]"
             >
-              {copiedKey === "raw-manifest-url" ? (
+              {copiedKey === "pages-url" ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-[#4ade80]" />
                   تم نسخ الرابط
@@ -228,7 +234,7 @@ export function CodeExportView({
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  نسخ رابط الفهرس
+                  نسخ رابط Pages
                 </>
               )}
             </button>
@@ -239,11 +245,18 @@ export function CodeExportView({
           <p className="text-xs text-[#f87171]" role="alert">
             {parsedRepo.error}
           </p>
-        ) : parsedRepo.valid && parsedRepo.rawManifestUrl ? (
-          <div className="rounded-lg bg-[#0e1015] px-3.5 py-2.5 text-xs">
-            <div className="text-[#8f96a8]">رابط الفهرس المباشر (Manifest Raw URL):</div>
-            <div dir="ltr" className="mt-1 truncate font-mono text-[#d6dae6]">
-              {parsedRepo.rawManifestUrl}
+        ) : parsedRepo.valid && parsedRepo.githubPagesUrl ? (
+          <div className="space-y-2 rounded-lg bg-[#0e1015] px-3.5 py-3 text-xs">
+            <div>
+              <span className="text-[#8f96a8]">
+                رابط الإضافة في Valenced (بعد تفعيل GitHub Pages وبناء القالب):
+              </span>
+              <div dir="ltr" className="mt-1 truncate font-mono text-[#e6e8ef]">
+                {parsedRepo.githubPagesUrl}
+              </div>
+            </div>
+            <div className="border-t border-white/6 pt-2 text-[11px] text-[#8f96a8]">
+              المسار داخل تطبيق الموبايل: Settings → General → Plugins → Add repository
             </div>
           </div>
         ) : null}
@@ -255,32 +268,34 @@ export function CodeExportView({
           <div
             className="flex flex-wrap items-center gap-1 rounded-lg border border-white/8 bg-[#12151c] p-1"
             role="tablist"
-            aria-label="ملفات الإضافة والمستودع"
+            aria-label="ملفات إضافة Valenced Mobile"
           >
-            {(["manifest", "index", "menu", "readme", "json"] as ExportFileKey[]).map((key) => {
-              const active = activeFile === key;
-              const Icon =
-                key === "json" || key === "manifest"
-                  ? FileJson
-                  : key === "readme"
-                    ? FileText
-                    : FileCode2;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveFile(key)}
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
-                    active ? "bg-[#222736] text-white" : "text-[#8f96a8] hover:text-white"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {files[key].name}
-                </button>
-              );
-            })}
+            {(["manifest", "index", "repoconfig", "readme", "json"] as ExportFileKey[]).map(
+              (key) => {
+                const active = activeFile === key;
+                const Icon =
+                  key === "index"
+                    ? FileCode2
+                    : key === "readme"
+                      ? FileText
+                      : FileJson;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveFile(key)}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
+                      active ? "bg-[#222736] text-white" : "text-[#8f96a8] hover:text-white"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {files[key].name}
+                  </button>
+                );
+              }
+            )}
           </div>
 
           <span className="text-xs text-[#8f96a8] tabular-nums">
@@ -311,55 +326,24 @@ export function CodeExportView({
             </pre>
           </div>
         </div>
-
-        {/* Quick download helpers */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-4 text-xs text-[#8f96a8]">
-          <span>ملفات جاهزة للرفع داخل مستودعك (تحت المسار <span className="font-mono text-[#c5cad6]">plugins/SilentWipe/</span>).</span>
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => handleDownload("manifest")}
-              className="cursor-pointer font-mono text-[#c5cad6] underline-offset-4 hover:text-white hover:underline"
-            >
-              plugins.json
-            </button>
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => handleDownload("index")}
-              className="cursor-pointer font-mono text-[#c5cad6] underline-offset-4 hover:text-white hover:underline"
-            >
-              index.tsx
-            </button>
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => handleDownload("menu")}
-              className="cursor-pointer font-mono text-[#c5cad6] underline-offset-4 hover:text-white hover:underline"
-            >
-              SilentWipeMenu.tsx
-            </button>
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => handleDownload("readme")}
-              className="cursor-pointer font-mono text-[#c5cad6] underline-offset-4 hover:text-white hover:underline"
-            >
-              README.md
-            </button>
-          </div>
-        </div>
       </div>
 
       {/* Account Safety Audit Section */}
       <section aria-labelledby="safety-audit-heading" className="space-y-4">
         <div className="border-b border-white/8 pb-2.5">
-          <h2 id="safety-audit-heading" className="flex items-center gap-2 text-base font-semibold text-white">
+          <h2
+            id="safety-audit-heading"
+            className="flex items-center gap-2 text-base font-semibold text-white"
+          >
             <ShieldCheck className="h-4.5 w-4.5 text-[#4ade80]" />
             فحص أمان الحساب داخل الكود
           </h2>
           <p className="mt-1 text-xs text-[#8f96a8]">
-            كل هذه الحمايات مدمجة فعلياً داخل <span className="font-mono text-[#c5cad6]">plugins/SilentWipe/index.tsx</span>.
+            كل هذه الحمايات مدمجة فعلياً داخل{" "}
+            <span className="font-mono text-[#c5cad6]">
+              plugins/{VALENCED_PLUGIN_ID}/js/index.ts
+            </span>
+            .
           </p>
         </div>
 
@@ -379,7 +363,12 @@ export function CodeExportView({
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-0.5 h-4.5 w-4.5 shrink-0 text-amber-400" />
             <p className="text-xs leading-relaxed text-amber-100/85">
-              تنويه صريح: لا توجد أي إضافة ديسكورد معدّلة تستطيع ضمان 0% مخاطر على الحساب لأن استخدام تطبيقات معدّلة أو تعديل وحذف الرسائل تلقائياً يخالف نظرياً شروط خدمة ديسكورد. الإضافة مُحصّنة لتجنب الأخطاء وRate Limits وأي تسريب بيانات، ويُنصح بالاعتماد على الحذف اليدوي برسالة-برسالة بدلاً من المسح الجماعي المتكرر.
+              ملاحظة تقنية صريحة: بما أن ربط Valenced الداخلي يعتمد على تعريفات{" "}
+              <span className="font-mono">valenced-types</span> داخل القالب الرسمي، يأتي ملف{" "}
+              <span className="font-mono">js/index.ts</span> بواجهة ربط نظيفة (
+              <span className="font-mono">ValencedHostBridge</span>) حتى لا يحتوي على أي دوال وهمية
+              قد تُعطل التطبيق عند التشغيل. وتنويه: أي عميل ديسكورد معدّل أو حذف جماعي متسارع يحمل
+              نظرياً مخاطرة بموجب شروط ديسكورد.
             </p>
           </div>
         </div>

@@ -1,6 +1,6 @@
 import { ArrowLeft, Check, Info, ShieldAlert } from "lucide-react";
 import type { PluginSettings } from "../utils/pluginCore";
-import { formatPlaceholderDisplay } from "../utils/pluginCore";
+import { VALENCED_PLUGIN_ID, formatPlaceholderDisplay } from "../utils/pluginCore";
 
 interface SetupGuideViewProps {
   settings: PluginSettings;
@@ -10,27 +10,27 @@ interface SetupGuideViewProps {
 const STEPS = [
   {
     number: "01",
-    title: "إنشاء مجلد الإضافة داخل Valanced / Vencord",
-    body: "افتح مجلد مشروع Valanced أو Vencord على جهازك، ثم أنشئ مساراً جديداً للإضافات المخصصة:",
-    code: "src/userplugins/silentWipe/",
+    title: "استخدم قالب Valenced الرسمي على GitHub",
+    body: "أنشئ أو حوّل مستودعك (Public / عام) ليعتمد على قالب Valenced للموبايل الرسمي حتى يعمل البناء التلقائي عبر GitHub Actions ويبني حزمة index.js وZIP:",
+    code: "https://github.com/Valenced/valenced-plugin-template",
   },
   {
     number: "02",
-    title: "حفظ ملفات الإضافة",
-    body: "من تبويب «كود الإضافة» في الأعلى، حمّل الملفين التاليين وضعهما داخل نفس المجلد:",
-    code: "index.tsx  ·  SilentWipeMenu.tsx",
+    title: "ضع مجلد الإضافة بهيكل Valenced Mobile الصحيح",
+    body: "من تبويب «كود الإضافة» حمّل الملفات وضعها في المسار التالي داخل المستودع:",
+    code: `repo.config.json\nplugins/${VALENCED_PLUGIN_ID}/manifest.json\nplugins/${VALENCED_PLUGIN_ID}/js/index.ts`,
   },
   {
     number: "03",
-    title: "إعادة البناء والتشغيل",
-    body: "نفّذ أمر البناء الخاص بـ Vencord / Valanced ثم أعد تشغيل ديسكورد (Ctrl+R أو إعادة تشغيل التطبيق):",
-    code: "pnpm build && pnpm inject",
+    title: "فعّل GitHub Pages للبناء والتوزيع",
+    body: "بعد عمل Push، ادخل إعدادات المستودع على GitHub ← Pages وفعّل النشر من فرع gh-pages / GitHub Actions كما هو محدد في القالب الرسمي.",
+    code: "https://miroshiko.github.io/OBZIRO-s-plugins/",
   },
   {
     number: "04",
-    title: "تفعيل الإضافة واستخدام القائمة",
-    body: "ادخل إلى Settings ← Plugins وابحث عن SilentWipe لتفعيلها. يمكنك الآن الضغط على زر المسح الصامت عند تمرير الماوس على رسالتك أو استخدام القائمة السريعة.",
-    code: "Settings → Plugins → SilentWipe → Enable",
+    title: "أضف رابط المستودع داخل تطبيق Valenced على الموبايل",
+    body: "افتح ديسكورد المعدّل (Valenced Mobile) وانتقل إلى الإعدادات وأضف رابط GitHub Pages — وأي إضافة جديدة تضيفها مستقبلاً تحت plugins/ ستظهر تلقائياً:",
+    code: "Settings → General → Plugins → Add repository",
   },
 ];
 
@@ -52,14 +52,14 @@ const COMPARISON_ROWS = [
   {
     target: "بوتات السيرفرات التي تخزّن الرسائل عند الإرسال (Dyno / Carl / ProBot)",
     normalDelete: "ترسل النص الأصلي في قناة اللوج",
-    silentWipe: "يبقى النص الأصلي في ذاكرة البوت لأنه التقطه وقت الإرسال، لكنه يلتقط حدث التعديل أيضاً",
+    silentWipe: "يبقى النص الأصلي في ذاكرة البوت لأنه التقطه وقت الإرسال",
     outcome: "غير مضمون 100%",
     positive: false,
   },
   {
     target: "حدود الطلبات في ديسكورد (Rate Limits)",
     normalDelete: "طلب DELETE واحد لكل رسالة",
-    silentWipe: "طلب PATCH + طلب DELETE (لذلك أضفنا فاصل زمني آمن)",
+    silentWipe: "طلب PATCH + طلب DELETE مع حماية 429 وتأخير آمن",
     outcome: "آمن مع التأخير",
     positive: true,
   },
@@ -72,11 +72,11 @@ export function SetupGuideView({ settings, onGoToCode }: SetupGuideViewProps) {
       <div className="flex flex-col justify-between gap-4 border-b border-white/8 pb-6 sm:flex-row sm:items-end">
         <div className="max-w-2xl">
           <h1 className="text-2xl font-semibold tracking-tight text-white">
-            دليل تثبيت إضافة SilentWipe
+            دليل تثبيت SilentWipe على Valenced للموبايل
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-[#9ca3b5]">
-            الإضافة مصممة لتعمل كـ Userplugin قياسي متوافق مع تطبيق Valanced ونسخ Vencord / Equicord،
-            وتحمل تلقائياً إعداداتك الحالية مثل النص البديل{" "}
+            الهيكل محدّث ليتوافق مع قالب <span className="font-mono text-[#e6e8ef]">valenced-plugin-template</span> الرسمي
+            على الموبايل (Android / iOS)، ويحمل إعداداتك الحالية مثل{" "}
             <span className="font-mono text-[#e6e8ef]">
               {formatPlaceholderDisplay(settings.placeholder)}
             </span>{" "}
@@ -89,7 +89,7 @@ export function SetupGuideView({ settings, onGoToCode }: SetupGuideViewProps) {
           onClick={onGoToCode}
           className="inline-flex cursor-pointer items-center gap-2 self-start rounded-lg bg-[#5865f2] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#4752c4] sm:self-auto"
         >
-          الانتقال لملفات الكود
+          الانتقال لملفات Valenced
           <ArrowLeft className="h-3.5 w-3.5" />
         </button>
       </div>
@@ -97,7 +97,7 @@ export function SetupGuideView({ settings, onGoToCode }: SetupGuideViewProps) {
       {/* Numbered steps */}
       <section aria-labelledby="install-steps-heading">
         <h2 id="install-steps-heading" className="mb-5 text-base font-semibold text-white">
-          خطوات التثبيت
+          خطوات التشغيل على الموبايل
         </h2>
         <div className="divide-y divide-white/8 border-y border-white/8">
           {STEPS.map((step) => (
@@ -143,8 +143,7 @@ export function SetupGuideView({ settings, onGoToCode }: SetupGuideViewProps) {
               تقنية «التعديل الصامت ثم الحذف» تخدع اللوجرات التي تستبدل محتوى الرسالة عند التعديل قبل
               حفظ الحذف، فتُسجل <span className="font-mono">** **</span> بدلاً من كلامك. لكن لا توجد أي
               إضافة خارجية تستطيع مسح البيانات من ذاكرة بوت سيرفر قام بحفظ رسالتك لحظة إرسالها عبر
-              Gateway ديسكورد — يمكنك اختبار الفرق مباشرة في «المحاكي التفاعلي» عبر التبديل بين وضعي
-              الفاحص.
+              Gateway ديسكورد.
             </p>
           </div>
         </div>

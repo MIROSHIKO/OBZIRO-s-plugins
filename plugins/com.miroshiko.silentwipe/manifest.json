@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "com.miroshiko.silentwipe",
+  "name": "SilentWipe",
+  "description": "دمج SilentEdit (استبدال nonce بـ ** **) مع الحذف التلقائي، مع حماية Rate Limit وقائمة إعدادات.",
+  "author": "MIROSHIKO",
+  "contributors": [],
+  "version": "1.0.0",
+  "dependencies": {
+    "valenced.api": {
+      "version": ">=1 <2"
+    },
+    "discord": {
+      "version": "*"
+    }
+  },
+  "dist": {
+    "script": "index.js"
+  }
+}

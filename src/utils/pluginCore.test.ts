@@ -106,8 +106,28 @@ test("getEligibleBulkIds returns only own unpinned idle messages newest-first", 
   assert.deepEqual(limited, ["m4"]);
 });
 
-test("overwrite vs cache logger modes record deleted content accurately", () => {
-  const edited = applySilentEdit(sampleMessages[3], "** **", "deleting", 450);
+test("overwrite vs cache logger modes and SilentEdit nonce replacement work accurately", () => {
+  const nonceReplaced = applySilentEdit(
+    sampleMessages[3],
+    "** **",
+    "deleting",
+    450,
+    "nonce"
+  );
+  assert.equal(nonceReplaced.content, "** **");
+  assert.equal(nonceReplaced.edited, false);
+
+  const nonceEvent = buildLoggerEvent(
+    "NONCE_REPLACE",
+    nonceReplaced,
+    "overwrite",
+    "10:13:16",
+    sampleMessages[3].content
+  );
+  assert.equal(nonceEvent.kind, "NONCE_REPLACE");
+  assert.equal(nonceEvent.originalExposed, false);
+
+  const edited = applySilentEdit(sampleMessages[3], "** **", "deleting", 450, "patch");
   assert.equal(edited.content, "** **");
   assert.equal(edited.originalContent, "كود الغرفة الخاص هو 4829");
   assert.equal(edited.edited, true);
@@ -124,7 +144,7 @@ test("overwrite vs cache logger modes record deleted content accurately", () => 
   assert.equal(directDelete.originalExposed, true);
 });
 
-test("code generators reflect custom user settings cleanly and include safety hardening", () => {
+test("code generators emit hardened Valenced Mobile plugin code and manifest", () => {
   const custom = sanitizeSettings({
     placeholder: "·",
     delayMs: 900,
@@ -133,25 +153,24 @@ test("code generators reflect custom user settings cleanly and include safety ha
     menuAccent: "emerald",
   });
 
-  const indexTsx = generatePluginIndexTsx(custom);
-  assert.ok(indexTsx.includes('default: "·"'));
-  assert.ok(indexTsx.includes("default: 900"));
-  assert.ok(indexTsx.includes("default: true"));
-  assert.ok(indexTsx.includes('"Alt+D"'));
-  assert.ok(indexTsx.includes('value: "emerald", default: true'));
-  // Hardened safety invariants
-  assert.ok(indexTsx.includes("retry_after"));
-  assert.ok(indexTsx.includes("isEditableUserMessage"));
-  assert.ok(indexTsx.includes("cancelBulkWipe()"));
-  assert.ok(indexTsx.includes("MIN_SAFE_DELAY_MS = 250"));
-  assert.ok(indexTsx.includes("MIN_SAFE_BULK_GAP_MS = 1000"));
-  assert.equal(indexTsx.includes("fetch("), false);
-
-  const menuTsx = generatePluginMenuTsx(custom);
-  assert.ok(menuTsx.includes("#16a34a"));
-  assert.ok(menuTsx.includes("cancelBulkWipe"));
+  const indexTs = generatePluginIndexTsx(custom);
+  assert.ok(indexTs.includes('editMethod: "nonce"'));
+  assert.ok(indexTs.includes("sendMessageWithNonce"));
+  assert.ok(indexTs.includes('placeholder: "·"'));
+  assert.ok(indexTs.includes("delayMs: 900"));
+  assert.ok(indexTs.includes("doublePass: true"));
+  assert.ok(indexTs.includes("#16a34a"));
+  // Hardened safety invariants & no desktop Vencord imports
+  assert.ok(indexTs.includes("retry_after"));
+  assert.ok(indexTs.includes("isEditableUserMessage"));
+  assert.ok(indexTs.includes("cancelBulkWipe()"));
+  assert.ok(indexTs.includes("MIN_SAFE_DELAY_MS = 250"));
+  assert.ok(indexTs.includes("MIN_SAFE_BULK_GAP_MS = 1000"));
+  assert.equal(indexTs.includes("fetch("), false);
+  assert.equal(indexTs.includes("@api/ContextMenu"), false);
 
   const json = JSON.parse(generateSettingsJson(custom));
+  assert.equal(json.config.editMethod, "nonce");
   assert.equal(json.config.placeholder, "·");
   assert.equal(json.config.delayMs, 900);
   assert.equal(json.config.doublePass, true);
@@ -163,33 +182,33 @@ test("sanitizeSettings falls back safely for invalid placeholder", () => {
   assert.equal(sanitized.delayMs, 80);
 });
 
-test("parseGithubRepoInput and manifest/readme generators build scalable multi-plugin URLs", () => {
-  const parsedUrl = parseGithubRepoInput("https://github.com/miro/valanced-plugins.git");
+test("parseGithubRepoInput and Valenced Mobile manifest/readme generators build valid URLs", () => {
+  const parsedUrl = parseGithubRepoInput("https://github.com/MIROSHIKO/OBZIRO-s-plugins.git");
   assert.equal(parsedUrl.valid, true);
-  assert.equal(parsedUrl.slug, "miro/valanced-plugins");
+  assert.equal(parsedUrl.slug, "MIROSHIKO/OBZIRO-s-plugins");
+  assert.equal(parsedUrl.githubPagesUrl, "https://miroshiko.github.io/OBZIRO-s-plugins/");
   assert.equal(
     parsedUrl.rawManifestUrl,
-    "https://raw.githubusercontent.com/miro/valanced-plugins/main/plugins.json"
+    "https://raw.githubusercontent.com/MIROSHIKO/OBZIRO-s-plugins/main/plugins/com.miroshiko.silentwipe/manifest.json"
   );
 
-  const parsedShort = parseGithubRepoInput("miro/valanced-plugins");
+  const parsedShort = parseGithubRepoInput("MIROSHIKO/OBZIRO-s-plugins");
   assert.equal(parsedShort.valid, true);
-  assert.equal(parsedShort.slug, "miro/valanced-plugins");
+  assert.equal(parsedShort.slug, "MIROSHIKO/OBZIRO-s-plugins");
 
   assert.equal(parseGithubRepoInput("not-a-valid-repo").valid, false);
 
-  const manifest = JSON.parse(generateRepoManifestJson(DEFAULT_SETTINGS, "miro/valanced-plugins"));
-  assert.equal(manifest.plugins.length, 1);
-  assert.equal(manifest.plugins[0].name, "SilentWipe");
-  assert.equal(
-    manifest.plugins[0].entry,
-    "https://raw.githubusercontent.com/miro/valanced-plugins/main/plugins/SilentWipe/index.tsx"
+  const manifest = JSON.parse(
+    generateRepoManifestJson(DEFAULT_SETTINGS, "MIROSHIKO/OBZIRO-s-plugins")
   );
-  assert.equal(manifest.plugins[0].safety.externalNetworkCalls, false);
-  assert.equal(manifest.plugins[0].safety.tokenAccess, false);
-  assert.equal(manifest.plugins[0].safety.handlesRateLimit429, true);
+  assert.equal(manifest.format, 1);
+  assert.equal(manifest.id, "com.miroshiko.silentwipe");
+  assert.equal(manifest.author, "MIROSHIKO");
+  assert.equal(manifest.dependencies["valenced.api"].version, ">=1 <2");
+  assert.equal(manifest.dependencies.discord.version, "*");
+  assert.equal(manifest.dist.script, "index.js");
 
-  const readme = generateRepoReadmeMd(DEFAULT_SETTINGS, "miro/valanced-plugins");
-  assert.ok(readme.includes("raw.githubusercontent.com/miro/valanced-plugins/main/plugins.json"));
-  assert.ok(readme.includes("SilentWipe"));
+  const readme = generateRepoReadmeMd(DEFAULT_SETTINGS, "MIROSHIKO/OBZIRO-s-plugins");
+  assert.ok(readme.includes("https://miroshiko.github.io/OBZIRO-s-plugins/"));
+  assert.ok(readme.includes("valenced-plugin-template"));
 });

@@ -1,24 +1,30 @@
-# Valanced Custom Plugins
+# OBZIRO's Plugins — Valenced Mobile
 
-مجلد إضافات ديسكورد المعدل (**Valanced / Vencord / Equicord**) جاهز للرفع إلى GitHub بحيث تظهر كل إضافة جديدة تضيفها مستقبلاً تلقائياً داخل `plugins.json`.
+مستودع إضافات **Valenced للموبايل** (Android / iOS) على الرابط:
+`https://github.com/MIROSHIKO/OBZIRO-s-plugins`
 
-## الهيكل
+## رابط الإضافة في تطبيق Valenced Mobile (بعد تفعيل GitHub Pages وبناء `valenced-plugin-template`)
 
 ```text
-plugins.json
-plugins/
-  SilentWipe/
-    index.tsx
-    SilentWipeMenu.tsx
+https://miroshiko.github.io/OBZIRO-s-plugins/
 ```
 
-## إضافة إضافات جديدة مستقبلاً
+## الهيكل الصحيح لـ Valenced Mobile
 
-1. أنشئ مجلداً جديداً باسم الإضافة داخل `plugins/<PluginName>/`.
-2. أضف ملف `index.tsx` وأي ملفات مساعدة داخله.
-3. أضف عنصراً جديداً في مصفوفة `plugins` داخل ملف `plugins.json` في جذر المستودع.
+```text
+repo.config.json
+plugins/
+  com.miroshiko.silentwipe/
+    manifest.json
+    js/
+      index.ts
+```
 
-## التثبيت داخل Valanced / Vencord
+## خطوات التشغيل داخل Valenced للموبايل
 
-- انسخ مجلد `plugins/SilentWipe` إلى `src/userplugins/silentWipe/` ثم شغّل `pnpm build && pnpm inject`.
-- أو استخدم رابط `plugins.json` الخام إذا كان إصدارك يدعم تحميل فهارس الإضافات الخارجية.
+1. تأكد أن المستودع **Public** (عام) على GitHub.
+2. استخدم قالب **`https://github.com/Valenced/valenced-plugin-template`** لتشغيل GitHub Actions الذي يجمع كل إضافة في `plugins/` إلى ملف `index.js` + حزمة ZIP وينشر فهرس المستودع على فرع **`gh-pages`**.
+3. ضع مجلد `plugins/com.miroshiko.silentwipe/` داخل المستودع واعمل Push.
+4. فعّل **GitHub Pages** من إعدادات المستودع على GitHub.
+5. افتح تطبيق **Valenced** على الموبايل → **Settings → General → Plugins → Add repository** والصق رابط GitHub Pages:
+   `https://miroshiko.github.io/OBZIRO-s-plugins/`

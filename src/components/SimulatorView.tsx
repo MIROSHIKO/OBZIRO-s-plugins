@@ -114,9 +114,13 @@ export function SimulatorView({
             تجربة الحذف الصامت مباشرة
           </h1>
           <p className="mt-1.5 text-sm text-[#9ca3b5]">
-            <span>مرّر الماوس على أي رسالة من رسائلك أو اضغط بالزر الأيمن</span>
+            <span>
+              {settings.editMethod === "nonce"
+                ? "الوضع: SilentEdit (nonce) ← حذف تلقائي"
+                : "الوضع: تعديل PATCH ← حذف تلقائي"}
+            </span>
             <span className="mx-1.5" aria-hidden="true">·</span>
-            <span>النص البديل الحالي:</span>{" "}
+            <span>النص البديل:</span>{" "}
             <span className="font-mono text-[#e6e8ef]">
               {formatPlaceholderDisplay(settings.placeholder)}
             </span>
@@ -285,9 +289,12 @@ export function SimulatorView({
                           <div className="mt-2 space-y-1.5">
                             <div className="flex items-center justify-between text-[11px] text-[#aeb4c4]">
                               <span>
-                                {msg.phase === "editing" && "الخطوة 1: جارٍ التعديل الصامت..."}
-                                {msg.phase === "editing_pass2" && "الخطوة 2: التعديل المزدوج..."}
-                                {msg.phase === "deleting" && "الخطوة الأخيرة: جارٍ الحذف التلقائي..."}
+                                {msg.phase === "editing" &&
+                                  (settings.editMethod === "nonce"
+                                    ? "الخطوة 1: استبدال SilentEdit بـ nonce..."
+                                    : "الخطوة 1: جارٍ التعديل الصامت...")}
+                                {msg.phase === "editing_pass2" && "الخطوة 2: الاستبدال المزدوج..."}
+                                {msg.phase === "deleting" && "الخطوة الأخيرة: حذف الأصل والبديل تلقائياً..."}
                               </span>
                               <span className="font-mono tabular-nums">
                                 {msg.phaseDurationMs}ms
@@ -420,6 +427,7 @@ export function SimulatorView({
               logs.map((event) => {
                 const isDelete = event.kind === "DELETE";
                 const isUpdate = event.kind === "UPDATE";
+                const isNonce = event.kind === "NONCE_REPLACE";
 
                 return (
                   <div key={event.id} className="py-3.5 text-xs">
@@ -431,12 +439,15 @@ export function SimulatorView({
                               ? event.originalExposed
                                 ? "text-[#f87171]"
                                 : "text-[#4ade80]"
-                              : isUpdate
-                                ? "text-[#fbbf24]"
-                                : "text-[#8f96a8]"
+                              : isNonce
+                                ? "text-[#818cf8]"
+                                : isUpdate
+                                  ? "text-[#fbbf24]"
+                                  : "text-[#8f96a8]"
                           }`}
                         >
                           {event.kind === "CREATE" && "إرسال"}
+                          {event.kind === "NONCE_REPLACE" && "استبدال Nonce"}
                           {event.kind === "UPDATE" && "تعديل"}
                           {event.kind === "DELETE" && "حذف"}
                         </span>
@@ -450,7 +461,7 @@ export function SimulatorView({
 
                     <div
                       className={`mt-2 rounded-lg bg-[#0e1015] px-3 py-2 text-[12px] text-[#e6e8ef] ${
-                        isUpdate || (isDelete && !event.originalExposed)
+                        isUpdate || isNonce || (isDelete && !event.originalExposed)
                           ? "font-mono"
                           : "font-sans leading-relaxed"
                       }`}

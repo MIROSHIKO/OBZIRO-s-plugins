@@ -1,9 +1,11 @@
 export type MenuAccent = "blurple" | "emerald" | "slate" | "rose";
+export type EditMethod = "nonce" | "patch";
 export type LoggerMode = "overwrite" | "cache";
 export type WipePhase = "idle" | "editing" | "editing_pass2" | "deleting";
 export type HotkeyOption = "Shift+Backspace" | "Alt+D" | "Ctrl+Shift+X" | "Alt+W";
 
 export interface PluginSettings {
+  editMethod: EditMethod;
   placeholder: string;
   secondaryPlaceholder: string;
   delayMs: number;
@@ -44,7 +46,7 @@ export interface SimMessage {
   phaseDurationMs?: number;
 }
 
-export type LoggerEventKind = "CREATE" | "UPDATE" | "DELETE";
+export type LoggerEventKind = "CREATE" | "UPDATE" | "NONCE_REPLACE" | "DELETE";
 
 export interface LoggerEvent {
   id: string;
@@ -59,6 +61,7 @@ export interface LoggerEvent {
 }
 
 export const DEFAULT_SETTINGS: PluginSettings = {
+  editMethod: "nonce",
   placeholder: "** **",
   secondaryPlaceholder: "\u200b",
   delayMs: 450,
@@ -228,12 +231,14 @@ export function applySilentEdit(
   message: SimMessage,
   placeholder: string,
   nextPhase: WipePhase,
-  durationMs?: number
+  durationMs?: number,
+  editMethod: EditMethod = "patch"
 ): SimMessage {
   return {
     ...message,
     content: placeholder,
-    edited: true,
+    // SilentEdit (nonce replacement) swaps visually without emitting MESSAGE_UPDATE or (edited)
+    edited: editMethod === "patch",
     phase: nextPhase,
     phaseDurationMs: durationMs,
   };
@@ -258,6 +263,23 @@ export function buildLoggerEvent(
       timestamp,
       note: "تم تسجيل الرسالة عند إرسالها.",
       originalExposed: true,
+    };
+  }
+
+  if (kind === "NONCE_REPLACE") {
+    const isCache = loggerMode === "cache";
+    return {
+      id,
+      messageId: msg.id,
+      author: msg.author,
+      kind: "NONCE_REPLACE",
+      content: msg.content,
+      previousContent: isCache ? previousContent : undefined,
+      timestamp,
+      note: isCache
+        ? "استبدال Nonce لم يُطلق حدث تعديل (edited)، لكن البوت لا يزال يحتفظ بالأصل في الكاش."
+        : "استبدال SilentEdit بـ nonce = ID — لم يُطلق حدث MESSAGE_UPDATE ولم تظهر علامة (تم التعديل).",
+      originalExposed: isCache,
     };
   }
 
@@ -314,8 +336,11 @@ export function sanitizeSettings(raw: Partial<PluginSettings>): PluginSettings {
   const validHotkeys: HotkeyOption[] = ["Shift+Backspace", "Alt+D", "Ctrl+Shift+X", "Alt+W"];
   const hotkey = validHotkeys.includes(merged.hotkey) ? merged.hotkey : DEFAULT_SETTINGS.hotkey;
 
+  const validEditMethod: EditMethod = merged.editMethod === "patch" ? "patch" : "nonce";
+
   return {
     ...merged,
+    editMethod: validEditMethod,
     placeholder:
       typeof merged.placeholder === "string" && validatePlaceholder(merged.placeholder).valid
         ? merged.placeholder
@@ -336,13 +361,18 @@ export function sanitizeSettings(raw: Partial<PluginSettings>): PluginSettings {
 
 export interface ParsedRepo {
   valid: boolean;
+  owner?: string;
+  repo?: string;
   slug?: string;
   branch?: string;
-  rawManifestUrl?: string;
   repoUrl?: string;
+  githubPagesUrl?: string;
+  rawManifestUrl?: string;
   pluginFolderUrl?: string;
   error?: string;
 }
+
+export const VALENCED_PLUGIN_ID = "com.miroshiko.silentwipe";
 
 export function parseGithubRepoInput(input: string, branch = "main"): ParsedRepo {
   const trimmed = input.trim();
@@ -353,167 +383,157 @@ export function parseGithubRepoInput(input: string, branch = "main"): ParsedRepo
     };
   }
 
-  let slug = "";
+  let owner = "";
+  let repo = "";
   const urlMatch = trimmed.match(
     /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/.*)?$/
   );
   const shortMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/);
 
   if (urlMatch) {
-    slug = `${urlMatch[1]}/${urlMatch[2]}`;
+    owner = urlMatch[1];
+    repo = urlMatch[2];
   } else if (shortMatch) {
-    slug = `${shortMatch[1]}/${shortMatch[2]}`;
+    owner = shortMatch[1];
+    repo = shortMatch[2];
   } else {
     return {
       valid: false,
-      error: "صيغة الرابط غير صحيحة — مثال: https://github.com/name/my-plugins",
+      error: "صيغة الرابط غير صحيحة — مثال: https://github.com/MIROSHIKO/OBZIRO-s-plugins",
     };
   }
 
+  const slug = `${owner}/${repo}`;
   const safeBranch = branch.trim() || "main";
   return {
     valid: true,
+    owner,
+    repo,
     slug,
     branch: safeBranch,
     repoUrl: `https://github.com/${slug}`,
-    rawManifestUrl: `https://raw.githubusercontent.com/${slug}/${safeBranch}/plugins.json`,
-    pluginFolderUrl: `https://github.com/${slug}/tree/${safeBranch}/plugins/SilentWipe`,
+    githubPagesUrl: `https://${owner.toLowerCase()}.github.io/${repo}/`,
+    rawManifestUrl: `https://raw.githubusercontent.com/${slug}/${safeBranch}/plugins/${VALENCED_PLUGIN_ID}/manifest.json`,
+    pluginFolderUrl: `https://github.com/${slug}/tree/${safeBranch}/plugins/${VALENCED_PLUGIN_ID}`,
   };
 }
 
 export function generatePluginIndexTsx(settings: PluginSettings): string {
-  const accent = ACCENT_TOKENS[settings.menuAccent];
   const phJson = JSON.stringify(settings.placeholder);
   const ph2Json = JSON.stringify(settings.secondaryPlaceholder);
-  const hotkeyJson = JSON.stringify(settings.hotkey);
   const safeDefaultDelay = Math.max(250, settings.delayMs);
   const safeDefaultGap = Math.max(1000, settings.bulkGapMs);
   const safeDefaultBulk = Math.min(10, Math.max(1, settings.bulkLimit));
+  const accent = ACCENT_TOKENS[settings.menuAccent];
 
   return `/*
- * SilentWipe — Valanced / Vencord Userplugin (Hardened)
- * تعديل صامت ثم حذف تلقائي مع قائمة إعدادات وتحكم أنيقة.
- * Placement: src/userplugins/silentWipe/index.tsx
+ * SilentWipe — Valenced Mobile Plugin (JS-only bundle)
+ * Entry point: plugins/${VALENCED_PLUGIN_ID}/js/index.ts
+ * Bundles via valenced-plugin-template -> dist/index.js (declared in manifest.json "dist.script")
  *
  * Account Safety Notes:
- * - No external network requests, no telemetry, no token reads.
- * - Acts ONLY on the current user's own default/reply messages (type 0 or 19).
- * - Respects Discord HTTP 429 retry_after backoff and stops bulk wipes on 403/errors.
- * - Enforces safe minimum timing floors (250ms edit->delete, 1000ms bulk gap).
- * - Cancels active bulk queues cleanly when the plugin is disabled (stop()).
+ * - No external network calls (no fetch/webhooks/telemetry), no token reads.
+ * - Acts ONLY on the current user's own default (0) or reply (19) messages.
+ * - Enforces safe minimum timing floors (250ms edit->delete, 1000ms bulk gap, max 10 bulk).
+ * - Handles Discord HTTP 429 retry_after backoff and stops immediately on 401/403/404.
+ * - Cancels any active queue cleanly when the plugin unloads/stops.
  */
 
-import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
-import { addMessagePopoverButton, removeMessagePopoverButton } from "@api/MessagePopover";
-import { definePluginSettings } from "@api/Settings";
-import definePlugin, { OptionType } from "@utils/types";
-import { openModal } from "@utils/modal";
-import {
-    Menu,
-    MessageStore,
-    RestAPI,
-    showToast,
-    Toasts,
-    UserStore
-} from "@webpack/common";
-import { openSilentWipeMenu } from "./SilentWipeMenu";
+export type EditMethod = "nonce" | "patch";
 
-const MIN_SAFE_DELAY_MS = 250;
-const MIN_SAFE_BULK_GAP_MS = 1000;
-const MAX_SAFE_BULK_COUNT = 10;
+export interface SilentWipeConfig {
+    editMethod: EditMethod;
+    placeholder: string;
+    secondaryPlaceholder: string;
+    delayMs: number;
+    jitterEnabled: boolean;
+    jitterMs: number;
+    doublePass: boolean;
+    skipPinned: boolean;
+    showToast: boolean;
+    confirmBulk: boolean;
+    bulkLimit: number;
+    bulkGapMs: number;
+    menuAccent: "blurple" | "emerald" | "slate" | "rose";
+}
 
-export const settings = definePluginSettings({
-    placeholder: {
-        type: OptionType.STRING,
-        description: "النص البديل قبل الحذف التلقائي (الافتراضي: ** **)",
-        default: ${phJson},
-    },
-    secondaryPlaceholder: {
-        type: OptionType.STRING,
-        description: "نص التعديل الثاني عند تفعيل الوضع المزدوج (Double-pass)",
-        default: ${ph2Json},
-    },
-    delayMs: {
-        type: OptionType.SLIDER,
-        description: "المهلة الآمنة بين التعديل والحذف (بالملي ثانية — الحد الأدنى 250ms)",
-        markers: [250, 450, 750, 1200, 2000],
-        default: ${safeDefaultDelay},
-        stickToMarkers: false,
-    },
-    jitterEnabled: {
-        type: OptionType.BOOLEAN,
-        description: "إضافة تفاوت زمني عشوائي طبيعي (Jitter)",
-        default: ${settings.jitterEnabled},
-    },
-    jitterMs: {
-        type: OptionType.SLIDER,
-        description: "الحد الأقصى للتفاوت العشوائي (مللي ثانية)",
-        markers: [0, 100, 180, 300, 500],
-        default: ${settings.jitterMs},
-        stickToMarkers: false,
-    },
-    doublePass: {
-        type: OptionType.BOOLEAN,
-        description: "تعديل مزدوج قبل الحذف (Double-pass edit)",
-        default: ${settings.doublePass},
-    },
-    showPopoverButton: {
-        type: OptionType.BOOLEAN,
-        description: "إظهار زر الحذف الصامت عند تمرير الماوس على رسالتك",
-        default: ${settings.showPopoverButton},
-    },
-    showContextMenu: {
-        type: OptionType.BOOLEAN,
-        description: "إضافة خيارات SilentWipe في قائمة الزر الأيمن",
-        default: ${settings.showContextMenu},
-    },
-    skipPinned: {
-        type: OptionType.BOOLEAN,
-        description: "تخطي الرسائل المثبتة أثناء المسح الجماعي",
-        default: ${settings.skipPinned},
-    },
-    showToast: {
-        type: OptionType.BOOLEAN,
-        description: "إظهار إشعار بسيط بعد إتمام الحذف الصامت",
-        default: ${settings.showToast},
-    },
-    confirmBulk: {
-        type: OptionType.BOOLEAN,
-        description: "طلب تأكيد داخل القائمة قبل المسح الجماعي",
-        default: ${settings.confirmBulk},
-    },
-    hotkey: {
-        type: OptionType.STRING,
-        description: "اختصار فتح قائمة SilentWipe السريعة",
-        default: ${hotkeyJson},
-    },
-    bulkLimit: {
-        type: OptionType.NUMBER,
-        description: "عدد الرسائل الافتراضي في المسح الجماعي (بحد أقصى 10 للحماية)",
-        default: ${safeDefaultBulk},
-    },
-    bulkGapMs: {
-        type: OptionType.NUMBER,
-        description: "الفاصل الزمني بين الرسائل لتجنب Rate Limit (الحد الأدنى 1000ms)",
-        default: ${safeDefaultGap},
-    },
-    menuAccent: {
-        type: OptionType.SELECT,
-        description: "لون تمييز قائمة SilentWipe",
-        options: [
-            { label: "أزرق ديسكورد", value: "blurple", default: ${settings.menuAccent === "blurple"} },
-            { label: "زمردي هادئ", value: "emerald", default: ${settings.menuAccent === "emerald"} },
-            { label: "رمادي معدني", value: "slate", default: ${settings.menuAccent === "slate"} },
-            { label: "قرمزي ناعم", value: "rose", default: ${settings.menuAccent === "rose"} },
-        ],
-    },
-});
+export const DEFAULT_CONFIG: SilentWipeConfig = {
+    editMethod: "${settings.editMethod}",
+    placeholder: ${phJson},
+    secondaryPlaceholder: ${ph2Json},
+    delayMs: ${safeDefaultDelay},
+    jitterEnabled: ${settings.jitterEnabled},
+    jitterMs: ${settings.jitterMs},
+    doublePass: ${settings.doublePass},
+    skipPinned: ${settings.skipPinned},
+    showToast: ${settings.showToast},
+    confirmBulk: ${settings.confirmBulk},
+    bulkLimit: ${safeDefaultBulk},
+    bulkGapMs: ${safeDefaultGap},
+    menuAccent: "${settings.menuAccent}",
+};
+
+export const MENU_ACCENT_HEX = "${accent.hex}";
+export const MIN_SAFE_DELAY_MS = 250;
+export const MIN_SAFE_BULK_GAP_MS = 1000;
+export const MAX_SAFE_BULK_COUNT = 10;
+
+export const PLACEHOLDER_PRESETS = [
+    { id: "bold-space", label: "** **", value: "** **" },
+    { id: "zwsp", label: "مخفي (ZWSP)", value: "\\u200b" },
+    { id: "dot", label: "نقطة (.)", value: "." },
+    { id: "middot", label: "فاصل (·)", value: "·" },
+] as const;
+
+export interface ValencedHostBridge {
+    getCurrentUserId(): string | null;
+    getMessage(channelId: string, messageId: string): any | null;
+    getChannelMessages(channelId: string): any[];
+    /**
+     * SilentEdit mode: POST /channels/:channelId/messages with { content, nonce: targetMessageId }.
+     * Reuses the original message snowflake as \`nonce\` so clients visually replace it
+     * without dispatching MESSAGE_UPDATE or adding an (edited) badge.
+     */
+    sendMessageWithNonce(
+        channelId: string,
+        content: string,
+        nonce: string
+    ): Promise<{ id?: string } | any>;
+    /** Classic fallback: PATCH /channels/:channelId/messages/:messageId */
+    patchMessage(channelId: string, messageId: string, content: string): Promise<unknown>;
+    deleteMessage(channelId: string, messageId: string): Promise<unknown>;
+    notify?(message: string, kind: "success" | "error" | "info"): void;
+    loadConfig?(): Partial<SilentWipeConfig>;
+    saveConfig?(next: SilentWipeConfig): void;
+}
 
 const activeIds = new Set<string>();
 let bulkCancelRequested = false;
 let bulkRunning = false;
+let config: SilentWipeConfig = { ...DEFAULT_CONFIG };
+let host: ValencedHostBridge | null = null;
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+export function getConfig(): SilentWipeConfig {
+    return { ...config };
+}
+
+export function updateConfig(patch: Partial<SilentWipeConfig>): SilentWipeConfig {
+    const merged = { ...config, ...patch };
+    config = {
+        ...merged,
+        editMethod: merged.editMethod === "patch" ? "patch" : "nonce",
+        placeholder: getSafePlaceholder(merged.placeholder),
+        secondaryPlaceholder: getSafePlaceholder(merged.secondaryPlaceholder),
+        delayMs: Math.max(MIN_SAFE_DELAY_MS, Number(merged.delayMs) || MIN_SAFE_DELAY_MS),
+        jitterMs: Math.max(0, Math.min(1000, Number(merged.jitterMs) || 0)),
+        bulkLimit: Math.max(1, Math.min(MAX_SAFE_BULK_COUNT, Math.floor(Number(merged.bulkLimit) || 5))),
+        bulkGapMs: Math.max(MIN_SAFE_BULK_GAP_MS, Number(merged.bulkGapMs) || MIN_SAFE_BULK_GAP_MS),
+    };
+    host?.saveConfig?.(config);
+    return getConfig();
+}
 
 export function cancelBulkWipe(): void {
     bulkCancelRequested = true;
@@ -523,22 +543,21 @@ export function isBulkWiping(): boolean {
     return bulkRunning;
 }
 
-function getWaitTime(): number {
-    const base = Math.max(MIN_SAFE_DELAY_MS, Number(settings.store.delayMs) || MIN_SAFE_DELAY_MS);
-    if (!settings.store.jitterEnabled || settings.store.jitterMs <= 0) return base;
-    return base + Math.floor(Math.random() * Math.min(1000, settings.store.jitterMs));
-}
-
-function getSafePlaceholder(raw: string): string {
+export function getSafePlaceholder(raw: string): string {
     if (!raw || (raw.trim().length === 0 && !/[\\u200b-\\u200f\\u2060\\u3164\\ufeff]/.test(raw))) {
         return "** **";
     }
     return raw.slice(0, 100);
 }
 
+function getWaitTime(): number {
+    const base = Math.max(MIN_SAFE_DELAY_MS, config.delayMs);
+    if (!config.jitterEnabled || config.jitterMs <= 0) return base;
+    return base + Math.floor(Math.random() * Math.min(1000, config.jitterMs));
+}
+
 function isEditableUserMessage(message: any, currentUserId: string): boolean {
     if (!message || message.author?.id !== currentUserId) return false;
-    // Allow only standard default (0) and reply (19) messages; ignore system/pin/call/boost notices.
     const msgType = typeof message.type === "number" ? message.type : 0;
     return msgType === 0 || msgType === 19;
 }
@@ -558,23 +577,41 @@ function isFatalPermissionError(err: any): boolean {
     return status === 401 || status === 403 || status === 404;
 }
 
-export async function silentEditOnly(channelId: string, messageId: string): Promise<boolean> {
-    const me = UserStore.getCurrentUser();
-    const message = MessageStore.getMessage(channelId, messageId);
-    if (!me || !isEditableUserMessage(message, me.id)) return false;
+async function performSilentReplace(
+    channelId: string,
+    messageId: string,
+    content: string
+): Promise<string | null> {
+    if (!host) return null;
+    if (config.editMethod === "nonce") {
+        const sent = await host.sendMessageWithNonce(channelId, content, messageId);
+        return typeof sent?.id === "string" && sent.id !== messageId ? sent.id : null;
+    }
+    await host.patchMessage(channelId, messageId, content);
+    return null;
+}
 
-    const content = getSafePlaceholder(settings.store.placeholder);
+export async function silentEditOnly(channelId: string, messageId: string): Promise<boolean> {
+    if (!host) return false;
+    const meId = host.getCurrentUserId();
+    const message = host.getMessage(channelId, messageId);
+    if (!meId || !isEditableUserMessage(message, meId)) return false;
+
     try {
-        await RestAPI.patch({
-            url: \`/channels/\${channelId}/messages/\${messageId}\`,
-            body: { content },
-        });
-        return true;
-    } catch (err) {
-        console.error("[SilentWipe] Edit failed:", err);
-        if (settings.store.showToast) {
-            showToast("تعذّر تعديل الرسالة", Toasts.Type.FAILURE);
+        const replacementId = await performSilentReplace(
+            channelId,
+            messageId,
+            getSafePlaceholder(config.placeholder)
+        );
+        // Clean up the original server-side message so reloading does not restore it
+        if (config.editMethod === "nonce" && replacementId) {
+            await sleep(Math.max(MIN_SAFE_DELAY_MS, 250));
+            await host.deleteMessage(channelId, messageId);
         }
+        if (config.showToast) host.notify?.("تم التعديل الصامت بنجاح", "success");
+        return true;
+    } catch {
+        if (config.showToast) host.notify?.("تعذّر تعديل الرسالة", "error");
         return false;
     }
 }
@@ -584,66 +621,64 @@ export async function silentWipeMessage(
     messageId: string,
     allowSingleRetryOn429 = true
 ): Promise<{ ok: boolean; rateLimited: boolean; fatal: boolean }> {
-    const me = UserStore.getCurrentUser();
-    const message = MessageStore.getMessage(channelId, messageId);
-    if (!me || !isEditableUserMessage(message, me.id)) {
+    if (!host) return { ok: false, rateLimited: false, fatal: true };
+    const meId = host.getCurrentUserId();
+    const message = host.getMessage(channelId, messageId);
+    if (!meId || !isEditableUserMessage(message, meId) || activeIds.has(messageId)) {
         return { ok: false, rateLimited: false, fatal: false };
     }
-    if (activeIds.has(messageId)) {
-        return { ok: false, rateLimited: false, fatal: false };
-    }
+
     activeIds.add(messageId);
-
+    const createdIds: string[] = [];
     try {
-        const firstPlaceholder = getSafePlaceholder(settings.store.placeholder);
-        const secondPlaceholder = getSafePlaceholder(settings.store.secondaryPlaceholder);
-
-        await RestAPI.patch({
-            url: \`/channels/\${channelId}/messages/\${messageId}\`,
-            body: { content: firstPlaceholder },
-        });
-
+        const rep1 = await performSilentReplace(
+            channelId,
+            messageId,
+            getSafePlaceholder(config.placeholder)
+        );
+        if (rep1) createdIds.push(rep1);
         await sleep(getWaitTime());
 
-        if (settings.store.doublePass) {
-            await RestAPI.patch({
-                url: \`/channels/\${channelId}/messages/\${messageId}\`,
-                body: { content: secondPlaceholder },
-            });
+        if (config.doublePass) {
+            const rep2 = await performSilentReplace(
+                channelId,
+                messageId,
+                getSafePlaceholder(config.secondaryPlaceholder)
+            );
+            if (rep2) createdIds.push(rep2);
             await sleep(Math.max(MIN_SAFE_DELAY_MS, Math.floor(getWaitTime() * 0.7)));
         }
 
-        await RestAPI.del({
-            url: \`/channels/\${channelId}/messages/\${messageId}\`,
-        });
+        // Delete original server-side message first
+        await host.deleteMessage(channelId, messageId);
 
-        if (settings.store.showToast) {
-            showToast("تم الحذف الصامت بنجاح", Toasts.Type.SUCCESS);
+        // Then remove any temporary nonce replacement message(s) created during SilentEdit
+        for (const extraId of createdIds) {
+            await sleep(Math.max(MIN_SAFE_DELAY_MS, 250));
+            await host.deleteMessage(channelId, extraId);
         }
+
+        if (config.showToast) host.notify?.("تم الحذف الصامت بنجاح", "success");
         return { ok: true, rateLimited: false, fatal: false };
     } catch (err) {
         const retryMs = getRetryAfterMs(err);
         if (retryMs !== null) {
             if (allowSingleRetryOn429) {
-                console.warn(\`[SilentWipe] Rate limited (429), pausing \${retryMs}ms...\`);
                 await sleep(retryMs);
                 activeIds.delete(messageId);
                 return silentWipeMessage(channelId, messageId, false);
             }
-            if (settings.store.showToast) {
-                showToast("توقف مؤقت بسبب حد الطلبات (429) — جرّب بعد قليل", Toasts.Type.FAILURE);
+            if (config.showToast) {
+                host.notify?.("توقف مؤقت بسبب حد الطلبات (429)", "error");
             }
             return { ok: false, rateLimited: true, fatal: false };
         }
 
         const fatal = isFatalPermissionError(err);
-        console.error("[SilentWipe] Wipe failed:", err);
-        if (settings.store.showToast) {
-            showToast(
-                fatal
-                    ? "لا توجد صلاحية لحذف هذه الرسالة"
-                    : "فشل الحذف الصامت — تم الإيقاف لحماية حسابك",
-                Toasts.Type.FAILURE
+        if (config.showToast) {
+            host.notify?.(
+                fatal ? "لا توجد صلاحية لحذف هذه الرسالة" : "فشل الحذف الصامت — تم الإيقاف لحماية الحساب",
+                "error"
             );
         }
         return { ok: false, rateLimited: false, fatal };
@@ -653,16 +688,16 @@ export async function silentWipeMessage(
 }
 
 export async function bulkSilentWipe(channelId: string, count: number): Promise<number> {
-    if (bulkRunning) return 0;
-    const me = UserStore.getCurrentUser();
-    if (!me) return 0;
+    if (!host || bulkRunning) return 0;
+    const meId = host.getCurrentUserId();
+    if (!meId) return 0;
 
-    const all = MessageStore.getMessages(channelId)?._array ?? [];
     const safeCount = Math.max(1, Math.min(MAX_SAFE_BULK_COUNT, Math.floor(count)));
-    const targets = all
+    const targets = host
+        .getChannelMessages(channelId)
         .filter((m: any) =>
-            isEditableUserMessage(m, me.id) &&
-            !(settings.store.skipPinned && m.pinned) &&
+            isEditableUserMessage(m, meId) &&
+            !(config.skipPinned && m.pinned) &&
             !activeIds.has(m.id)
         )
         .slice(-safeCount)
@@ -675,351 +710,104 @@ export async function bulkSilentWipe(channelId: string, count: number): Promise<
     try {
         for (const msg of targets) {
             if (bulkCancelRequested) break;
-
-            const result = await silentWipeMessage(channelId, msg.id);
-            if (result.ok) wiped++;
-            if (result.rateLimited || result.fatal) break;
-
-            const safeGap = Math.max(
-                MIN_SAFE_BULK_GAP_MS,
-                Number(settings.store.bulkGapMs) || MIN_SAFE_BULK_GAP_MS
-            );
-            await sleep(safeGap);
+            const res = await silentWipeMessage(channelId, msg.id);
+            if (res.ok) wiped++;
+            if (res.rateLimited || res.fatal) break;
+            await sleep(Math.max(MIN_SAFE_BULK_GAP_MS, config.bulkGapMs));
         }
     } finally {
         bulkRunning = false;
         bulkCancelRequested = false;
     }
 
-    if (settings.store.showToast) {
-        showToast(\`تم مسح \${wiped} رسالة صامتاً\`, Toasts.Type.SUCCESS);
+    if (config.showToast) {
+        host.notify?.(\`تم مسح \${wiped} رسالة صامتاً\`, "success");
     }
     return wiped;
 }
 
-const WipeIcon = () => (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 20h9" />
-        <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z" />
-    </svg>
-);
-
-const messageContextMenuPatch: NavContextMenuPatchCallback = (children, { message }) => {
-    if (!settings.store.showContextMenu || !message) return;
-    const me = UserStore.getCurrentUser();
-    if (!me || !isEditableUserMessage(message, me.id)) return;
-
-    const group = findGroupChildrenByChildId("delete", children);
-    const items = (
-        <>
-            <Menu.MenuSeparator />
-            <Menu.MenuItem
-                id="silent-wipe-delete"
-                label="حذف صامت (تعديل ← حذف)"
-                color="danger"
-                action={() => silentWipeMessage(message.channel_id, message.id)}
-            />
-            <Menu.MenuItem
-                id="silent-wipe-edit-only"
-                label="تعديل صامت فقط"
-                action={() => silentEditOnly(message.channel_id, message.id)}
-            />
-            <Menu.MenuItem
-                id="silent-wipe-open-menu"
-                label="إعدادات SilentWipe…"
-                action={() => openSilentWipeMenu(message.channel_id)}
-            />
-        </>
-    );
-
-    if (group) {
-        group.push(items);
-    } else {
-        children.push(<Menu.MenuGroup>{items}</Menu.MenuGroup>);
-    }
-};
-
-function matchesHotkey(e: KeyboardEvent, combo: string): boolean {
-    const target = e.target as HTMLElement | null;
-    if (
-        target &&
-        (target.tagName === "INPUT" ||
-            target.tagName === "TEXTAREA" ||
-            target.isContentEditable)
-    ) {
-        return false;
-    }
-    const parts = combo.toLowerCase().split("+").map(s => s.trim());
-    const key = parts[parts.length - 1];
-    return (
-        e.shiftKey === parts.includes("shift") &&
-        e.altKey === parts.includes("alt") &&
-        (e.ctrlKey || e.metaKey) === (parts.includes("ctrl") || parts.includes("cmd")) &&
-        e.key.toLowerCase() === key
-    );
+// Adapter hookup for Valenced Mobile (valenced-types).
+// Bind your Valenced runtime API helpers (RestAPI / MessageStore / UserStore / Toast)
+// inside onLoad() once compiled with valenced-plugin-template + valenced-plugin-cli.
+export function registerHostBridge(bridge: ValencedHostBridge): void {
+    host = bridge;
+    const saved = host.loadConfig?.();
+    if (saved) updateConfig(saved);
 }
 
-let keyHandler: ((e: KeyboardEvent) => void) | null = null;
-
-export default definePlugin({
+export default {
+    id: "${VALENCED_PLUGIN_ID}",
     name: "SilentWipe",
-    description: "حذف صامت آمن للرسائل عبر التعديل التلقائي إلى نص بديل (${settings.placeholder}) ثم الحذف مع قائمة أنيقة. (${accent.name})",
-    authors: [{ name: "Valanced User", id: 0n }],
-    settings,
-    contextMenus: {
-        message: messageContextMenuPatch,
+    onLoad(bridge?: ValencedHostBridge) {
+        if (bridge) registerHostBridge(bridge);
     },
-
-    start() {
-        addMessagePopoverButton("SilentWipe", message => {
-            if (!settings.store.showPopoverButton) return null;
-            const me = UserStore.getCurrentUser();
-            if (!me || !isEditableUserMessage(message, me.id)) return null;
-
-            return {
-                label: "حذف صامت (SilentWipe)",
-                icon: WipeIcon,
-                message,
-                channel: undefined as any,
-                onClick: () => silentWipeMessage(message.channel_id, message.id),
-            };
-        });
-
-        keyHandler = (e: KeyboardEvent) => {
-            if (matchesHotkey(e, settings.store.hotkey)) {
-                e.preventDefault();
-                openModal(props => openSilentWipeMenu(undefined, props));
-            }
-        };
-        window.addEventListener("keydown", keyHandler);
-    },
-
-    stop() {
+    onUnload() {
         cancelBulkWipe();
-        removeMessagePopoverButton("SilentWipe");
-        if (keyHandler) {
-            window.removeEventListener("keydown", keyHandler);
-            keyHandler = null;
-        }
+        activeIds.clear();
+        host = null;
     },
-});
+};
 `;
 }
 
-export function generatePluginMenuTsx(settings: PluginSettings): string {
-  const accent = ACCENT_TOKENS[settings.menuAccent];
-  return `/*
- * SilentWipeMenu.tsx — الواجهة المنبثقة الأنيقة داخل Valanced / Vencord
- * Placement: src/userplugins/silentWipe/SilentWipeMenu.tsx
- */
+export function generateValencedManifestJson(
+  settings: PluginSettings,
+  repoInput: string
+): string {
+  const parsed = parseGithubRepoInput(repoInput);
+  const author = parsed.valid && parsed.owner ? parsed.owner : "MIROSHIKO";
 
-import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize, openModal } from "@utils/modal";
-import { Forms, React, SelectedChannelStore, TextInput, Switch, Button } from "@webpack/common";
-import { bulkSilentWipe, cancelBulkWipe, isBulkWiping, settings } from "./index";
-
-const ACCENT_HEX = "${accent.hex}";
-const PRESETS = [
-    { label: "** **", value: "** **" },
-    { label: "مخفي (ZWSP)", value: "\\u200b" },
-    { label: ".", value: "." },
-    { label: "·", value: "·" },
-];
-
-export function SilentWipeModal({ modalProps, channelId }: { modalProps: ModalProps; channelId?: string }) {
-    const [placeholder, setPlaceholder] = React.useState(settings.store.placeholder);
-    const [delayMs, setDelayMs] = React.useState(Math.max(250, settings.store.delayMs));
-    const [doublePass, setDoublePass] = React.useState(settings.store.doublePass);
-    const [jitter, setJitter] = React.useState(settings.store.jitterEnabled);
-    const [count, setCount] = React.useState(Math.min(10, Math.max(1, settings.store.bulkLimit)));
-    const [confirming, setConfirming] = React.useState(false);
-    const [running, setRunning] = React.useState(isBulkWiping());
-
-    const activeChannel = channelId ?? SelectedChannelStore.getChannelId();
-
-    const save = () => {
-        settings.store.placeholder = placeholder || "** **";
-        settings.store.delayMs = Math.max(250, delayMs);
-        settings.store.doublePass = doublePass;
-        settings.store.jitterEnabled = jitter;
-        settings.store.bulkLimit = Math.min(10, Math.max(1, count));
-    };
-
-    const runBulk = async () => {
-        if (running) {
-            cancelBulkWipe();
-            setRunning(false);
-            return;
-        }
-        save();
-        if (settings.store.confirmBulk && !confirming) {
-            setConfirming(true);
-            return;
-        }
-        setConfirming(false);
-        setRunning(true);
-        modalProps.onClose();
-        if (activeChannel) {
-            await bulkSilentWipe(activeChannel, count);
-        }
-        setRunning(false);
-    };
-
-    return (
-        <ModalRoot {...modalProps} size={ModalSize.SMALL}>
-            <ModalHeader separator={false}>
-                <Forms.FormTitle tag="h3" style={{ margin: 0, direction: "rtl" }}>
-                    SilentWipe — قائمة التحكم السريعة
-                </Forms.FormTitle>
-                <ModalCloseButton onClick={modalProps.onClose} />
-            </ModalHeader>
-
-            <ModalContent style={{ direction: "rtl", display: "grid", gap: "14px", paddingBottom: "16px" }}>
-                <div>
-                    <Forms.FormTitle tag="h5">النص البديل قبل الحذف</Forms.FormTitle>
-                    <TextInput
-                        value={placeholder}
-                        onChange={v => {
-                            setPlaceholder(v);
-                            settings.store.placeholder = v;
-                        }}
-                        placeholder="** **"
-                    />
-                    <div style={{ display: "flex", gap: "6px", marginTop: "8px", flexWrap: "wrap" }}>
-                        {PRESETS.map(p => (
-                            <Button
-                                key={p.label}
-                                size={Button.Sizes.TINY}
-                                look={placeholder === p.value ? Button.Looks.FILLED : Button.Looks.OUTLINED}
-                                color={Button.Colors.PRIMARY}
-                                style={placeholder === p.value ? { backgroundColor: ACCENT_HEX } : undefined}
-                                onClick={() => setPlaceholder(p.value)}
-                            >
-                                {p.label}
-                            </Button>
-                        ))}
-                    </div>
-                </div>
-
-                <div>
-                    <Forms.FormTitle tag="h5">
-                        مهلة الحذف الآمنة: {delayMs} مللي ثانية
-                    </Forms.FormTitle>
-                    <input
-                        type="range"
-                        min={250}
-                        max={2500}
-                        step={50}
-                        value={delayMs}
-                        onChange={e => setDelayMs(Number(e.target.value))}
-                        style={{ width: "100%", accentColor: ACCENT_HEX }}
-                    />
-                </div>
-
-                <Switch value={doublePass} onChange={setDoublePass} hideBorder>
-                    تعديل مزدوج قبل الحذف (Double-pass)
-                </Switch>
-
-                <Switch value={jitter} onChange={setJitter} hideBorder>
-                    تفاوت زمني عشوائي (Jitter)
-                </Switch>
-
-                <div>
-                    <Forms.FormTitle tag="h5">
-                        مسح آخر {count} رسائل لي (الحد الآمن 10)
-                    </Forms.FormTitle>
-                    <input
-                        type="range"
-                        min={1}
-                        max={10}
-                        step={1}
-                        value={count}
-                        onChange={e => {
-                            setCount(Number(e.target.value));
-                            setConfirming(false);
-                        }}
-                        style={{ width: "100%", accentColor: ACCENT_HEX }}
-                    />
-                </div>
-            </ModalContent>
-
-            <ModalFooter style={{ direction: "rtl", justifyContent: "space-between" }}>
-                <Button
-                    color={running || confirming ? Button.Colors.RED : Button.Colors.PRIMARY}
-                    style={!running && !confirming ? { backgroundColor: ACCENT_HEX } : undefined}
-                    onClick={runBulk}
-                >
-                    {running ? "إيقاف المسح الآن" : confirming ? \`تأكيد مسح \${count} رسائل\` : "بدء المسح الجماعي"}
-                </Button>
-                <Button look={Button.Looks.LINK} color={Button.Colors.PRIMARY} onClick={() => { save(); modalProps.onClose(); }}>
-                    حفظ وإغلاق
-                </Button>
-            </ModalFooter>
-        </ModalRoot>
-    );
+  return JSON.stringify(
+    {
+      format: 1,
+      id: VALENCED_PLUGIN_ID,
+      name: "SilentWipe",
+      description: `دمج SilentEdit (استبدال nonce بـ ${settings.placeholder}) مع الحذف التلقائي، مع حماية Rate Limit وقائمة إعدادات.`,
+      author,
+      contributors: [],
+      version: "1.0.0",
+      dependencies: {
+        "valenced.api": {
+          version: ">=1 <2",
+        },
+        discord: {
+          version: "*",
+        },
+      },
+      dist: {
+        script: "index.js",
+      },
+    },
+    null,
+    2
+  );
 }
 
-export function openSilentWipeMenu(channelId?: string, existingProps?: ModalProps) {
-    if (existingProps) {
-        return <SilentWipeModal modalProps={existingProps} channelId={channelId} />;
-    }
-    openModal(props => <SilentWipeModal modalProps={props} channelId={channelId} />);
-}
-`;
+export function generateRepoConfigJson(_repoInput: string): string {
+  return JSON.stringify(
+    {
+      name: "OBZIRO's Plugins",
+      description: "مستودع إضافات Valanced للموبايل الخاص بـ MIROSHIKO",
+      channels: {
+        [VALENCED_PLUGIN_ID]: {
+          latest: "1.0.0",
+        },
+      },
+    },
+    null,
+    2
+  );
 }
 
 export function generateRepoManifestJson(
   settings: PluginSettings,
   repoInput: string
 ): string {
-  const parsed = parseGithubRepoInput(repoInput);
-  const slug = parsed.valid && parsed.slug ? parsed.slug : "OWNER/REPO";
-  const branch = parsed.valid && parsed.branch ? parsed.branch : "main";
-  const rawBase = `https://raw.githubusercontent.com/${slug}/${branch}`;
+  return generateValencedManifestJson(settings, repoInput);
+}
 
-  return JSON.stringify(
-    {
-      schemaVersion: 1,
-      name: "Valanced Custom Plugins",
-      description: "مستودع إضافات ديسكورد المعدل (Valanced / Vencord / Equicord) — أضف أي إضافة جديدة داخل مجلد plugins/ وأضفها هنا لتظهر تلقائياً.",
-      repository: `https://github.com/${slug}`,
-      branch,
-      updatedAt: "2026-12-27",
-      plugins: [
-        {
-          id: "silent-wipe",
-          name: "SilentWipe",
-          version: "1.0.0",
-          description:
-            "حذف صامت للرسائل عبر التعديل التلقائي إلى نص بديل ثم الحذف مع حماية Rate Limit وقائمة إعدادات أنيقة.",
-          authors: ["Valanced User"],
-          folder: "plugins/SilentWipe",
-          entry: `${rawBase}/plugins/SilentWipe/index.tsx`,
-          files: [
-            `${rawBase}/plugins/SilentWipe/index.tsx`,
-            `${rawBase}/plugins/SilentWipe/SilentWipeMenu.tsx`,
-          ],
-          defaults: {
-            placeholder: settings.placeholder,
-            delayMs: Math.max(250, settings.delayMs),
-            jitterEnabled: settings.jitterEnabled,
-            doublePass: settings.doublePass,
-            bulkLimit: Math.min(10, Math.max(1, settings.bulkLimit)),
-            bulkGapMs: Math.max(1000, settings.bulkGapMs),
-            menuAccent: settings.menuAccent,
-          },
-          safety: {
-            externalNetworkCalls: false,
-            tokenAccess: false,
-            ownMessagesOnly: true,
-            handlesRateLimit429: true,
-          },
-          tags: ["privacy", "messages", "ui-menu"],
-        },
-      ],
-    },
-    null,
-    2
-  );
+export function generatePluginMenuTsx(settings: PluginSettings): string {
+  return generateValencedManifestJson(settings, "https://github.com/MIROSHIKO/OBZIRO-s-plugins");
 }
 
 export function generateRepoReadmeMd(
@@ -1027,79 +815,65 @@ export function generateRepoReadmeMd(
   repoInput: string
 ): string {
   const parsed = parseGithubRepoInput(repoInput);
-  const slug = parsed.valid && parsed.slug ? parsed.slug : "OWNER/REPO";
-  const branch = parsed.valid && parsed.branch ? parsed.branch : "main";
-  const rawManifest = `https://raw.githubusercontent.com/${slug}/${branch}/plugins.json`;
+  const slug = parsed.valid && parsed.slug ? parsed.slug : "MIROSHIKO/OBZIRO-s-plugins";
+  const pagesUrl =
+    parsed.valid && parsed.githubPagesUrl
+      ? parsed.githubPagesUrl
+      : "https://miroshiko.github.io/OBZIRO-s-plugins/";
 
-  return `# Valanced Custom Plugins
+  return `# OBZIRO's Plugins (Valenced Mobile)
 
-مستودع مخصص لتجميع إضافات ديسكورد المعدل (**Valanced / Vencord / Equicord**) بحيث يمكنك إضافة أي إضافة جديدة مستقبلاً وتظهر تلقائياً ضمن الفهرس.
+مستودع إضافات تطبيق **Valenced للموبايل** (Android / iOS) المبني وفق هيكل **\`valenced-plugin-template\`** الرسمي.
 
-## رابط المستودع / الفهرس (Manifest)
+## رابط المستودع في Valenced (بعد تفعيل GitHub Pages والبناء)
 
 \`\`\`text
-${rawManifest}
+${pagesUrl}
 \`\`\`
 
-## الإضافات المتوفرة حالياً
+## خطوات التفعيل الصحيحة داخل Valenced Mobile
 
-| الإضافة | الوصف | المسار |
-| --- | --- | --- |
-| **SilentWipe** | تعديل صامت إلى \`${settings.placeholder}\` ثم حذف تلقائي مع قائمة تحكم أنيقة وحماية 429 | \`plugins/SilentWipe/\` |
-
-## طريقة التثبيت في Valanced / Vencord
-
-1. انسخ مجلد \`plugins/SilentWipe\` إلى المسار التالي داخل مشروع Valanced / Vencord:
-   \`\`\`text
-   src/userplugins/silentWipe/
-   \`\`\`
-2. نفّذ إعادة البناء:
-   \`\`\`bash
-   pnpm build && pnpm inject
-   \`\`\`
-3. افتح ديسكورد ← \`Settings → Plugins\` ← فعّل **SilentWipe**.
-
-> ملاحظة: إذا كان إصدارك من Valanced يدعم استيراد مستودع إضافات عبر رابط، الصق رابط \`plugins.json\` أعلاه مباشرة.
+1. يجب أن يكون المستودع **Public** (عام) على GitHub.
+2. أنشئ المستودع باستخدام قالب **\`Valenced/valenced-plugin-template\`** الرسمي (حتى يعمل GitHub Actions لبناء حزم ZIP وتوليد فهرس المستودع تلقائياً على \`gh-pages\`).
+3. ضع مجلد الإضافة \`plugins/${VALENCED_PLUGIN_ID}/\` (ومعه \`manifest.json\` و\`js/index.ts\`) ثم اعمل Push.
+4. فعّل **GitHub Pages** من إعدادات المستودع (من فرع \`gh-pages\` أو GitHub Actions كما يشرح القالب الرسمي).
+5. داخل تطبيق **Valenced على الموبايل**:
+   **Settings → General → Plugins → Add repository**
+   والصق رابط **GitHub Pages**: \`${pagesUrl}\`
 
 ## إضافة إضافات جديدة مستقبلاً
 
-1. أنشئ مجلداً جديداً باسم الإضافة داخل \`plugins/<PluginName>/\`.
-2. ضع ملف \`index.tsx\` وأي ملفات مساعدة داخله.
-3. أضف عنصراً جديداً داخل مصفوفة \`plugins\` في ملف \`plugins.json\` لتظهر الإضافة تلقائياً.
+1. أنشئ مجلداً جديداً داخل \`plugins/<reverse.domain.plugin-id>/\`.
+2. أضف بداخله ملف \`manifest.json\` (\`"format": 1\`) وملف \`js/index.ts\`.
+3. اعمل Push إلى \`https://github.com/${slug}\` وسيبنيها القالب تلقائياً لتظهر داخل Valenced.
 
-## الأمان والخصوصية (Safety Audit)
+## الأمان والحماية المدمجة داخل SilentWipe
 
-- لا توجد أي اتصالات خارجية (\`fetch\` / Webhooks / Telemetry).
-- لا تقرأ الإضافة التوكن أو بيانات الحساب الخاصة إطلاقاً.
-- تعمل فقط على رسائلك أنت من نوع رسالة عادية (\`0\`) أو رد (\`19\`)، وتتجاهل رسائل النظام والمثبتة.
-- تتعامل مع خطأ **HTTP 429** (\`retry_after\`) تلقائياً وتوقف المسح الجماعي فوراً عند وجود خطأ صلاحيات.
-- تطبق حدود أمان زمنية دنيا (\`250ms\` بين التعديل والحذف، و\`1000ms\` بين الرسائل في المسح الجماعي، وحد أقصى \`10\` رسائل في المرة).
-
-> تنويه صريح: استخدام إضافات الطرف الثالث أو تعديل/حذف رسائل بشكل متسارع يخالف نظرياً شروط استخدام ديسكورد. الإضافة مُحصّنة لتقليل المخاطر لأدنى حد ممكن، لكن لا توجد أي أداة خارجية تضمن 0% مخاطر على الحساب.
+- الإعداد الافتراضي للتعديل الصامت: \`${settings.placeholder}\` مع مهلة آمنة \`${Math.max(250, settings.delayMs)}ms\`.
+- لا توجد أي اتصالات خارجية (\`fetch\` / webhooks / telemetry) أو قراءة لتوكن الحساب.
+- يعمل فقط على رسائلك العادية (\`0\`) والردود (\`19\`)، ويتجاهل رسائل النظام والمثبتة.
+- يحترم حد الطلبات (**HTTP 429 \`retry_after\`**) ويوقف المسح الجماعي فوراً عند أخطاء \`401/403/404\`.
 `;
 }
 
 export function generateSettingsJson(settings: PluginSettings): string {
   return JSON.stringify(
     {
-      plugin: "SilentWipe",
-      target: "Valanced / Vencord / Equicord",
-      enabled: true,
+      plugin: VALENCED_PLUGIN_ID,
+      target: "Valenced Mobile (Android / iOS)",
       config: {
+        editMethod: settings.editMethod,
         placeholder: settings.placeholder,
         secondaryPlaceholder: settings.secondaryPlaceholder,
-        delayMs: settings.delayMs,
+        delayMs: Math.max(250, settings.delayMs),
         jitterEnabled: settings.jitterEnabled,
         jitterMs: settings.jitterMs,
         doublePass: settings.doublePass,
-        showPopoverButton: settings.showPopoverButton,
-        showContextMenu: settings.showContextMenu,
         skipPinned: settings.skipPinned,
         showToast: settings.showToast,
         confirmBulk: settings.confirmBulk,
-        hotkey: settings.hotkey,
-        bulkLimit: settings.bulkLimit,
-        bulkGapMs: settings.bulkGapMs,
+        bulkLimit: Math.min(10, Math.max(1, settings.bulkLimit)),
+        bulkGapMs: Math.max(1000, settings.bulkGapMs),
         menuAccent: settings.menuAccent,
       },
     },

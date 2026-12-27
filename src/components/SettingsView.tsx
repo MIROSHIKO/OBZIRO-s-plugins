@@ -103,6 +103,7 @@ export function SettingsView({
             مسار التحويل الحالي
           </h2>
           <span className="text-xs text-[#8f96a8] tabular-nums">
+            {settings.editMethod === "nonce" ? "SilentEdit (Nonce)" : "تعديل PATCH"} ·{" "}
             {settings.doublePass ? "تعديل مزدوج" : "تعديل واحد"} ·{" "}
             <span className="font-mono">{settings.delayMs}ms</span>
             {settings.jitterEnabled ? ` + حتى ${settings.jitterMs}ms` : ""}
@@ -121,7 +122,9 @@ export function SettingsView({
 
           <div className="rounded-lg bg-[#161922] px-4 py-3">
             <div className="text-[11px] text-[#8f96a8]">
-              2. التعديل الصامت {settings.doublePass ? "(الخطوة 1 و 2)" : ""}
+              {settings.editMethod === "nonce"
+                ? "2. استبدال Nonce بدون (edited)"
+                : `2. التعديل الصامت ${settings.doublePass ? "(الخطوة 1 و 2)" : ""}`}
             </div>
             <div className="mt-1 truncate font-mono text-sm text-[#e6e8ef]">
               {formatPlaceholderDisplay(settings.placeholder)}
@@ -143,6 +146,62 @@ export function SettingsView({
           </div>
         </div>
       </div>
+
+      {/* Method: SilentEdit Nonce vs Classic PATCH */}
+      <section aria-labelledby="method-section" className="space-y-3">
+        <div className="border-b border-white/8 pb-2.5">
+          <h2 id="method-section" className="text-base font-semibold text-white">
+            طريقة الاستبدال (SilentEdit)
+          </h2>
+          <p className="mt-1 text-xs text-[#8f96a8]">
+            الوضع الافتراضي يدمج خدعة <span className="font-mono text-[#c5cad6]">nonce = message.id</span> من SilentEdit مع الحذف التلقائي للأصل والبديل.
+          </p>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => onUpdate({ editMethod: "nonce" })}
+            style={
+              settings.editMethod === "nonce"
+                ? { backgroundColor: accent.softBg, borderColor: accent.border }
+                : undefined
+            }
+            className={`cursor-pointer rounded-xl border p-4 text-right transition-colors ${
+              settings.editMethod === "nonce"
+                ? "text-white"
+                : "border-white/10 bg-[#12151c] text-[#aeb4c4] hover:border-white/20 hover:text-white"
+            }`}
+          >
+            <div className="text-sm font-semibold">
+              SilentEdit بالـ Nonce (الافتراضي)
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-[#9ca3b5]">
+              يرسل النص البديل بنفس <span className="font-mono">nonce</span> الخاص بالرسالة الأصلية لتبديلها محلياً بدون علامة <span className="font-mono">(edited)</span> أو حدث <span className="font-mono">MESSAGE_UPDATE</span>، ثم يحذف الأصل والبديل.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onUpdate({ editMethod: "patch" })}
+            style={
+              settings.editMethod === "patch"
+                ? { backgroundColor: accent.softBg, borderColor: accent.border }
+                : undefined
+            }
+            className={`cursor-pointer rounded-xl border p-4 text-right transition-colors ${
+              settings.editMethod === "patch"
+                ? "text-white"
+                : "border-white/10 bg-[#12151c] text-[#aeb4c4] hover:border-white/20 hover:text-white"
+            }`}
+          >
+            <div className="text-sm font-semibold">تعديل تقليدي (PATCH)</div>
+            <p className="mt-1 text-xs leading-relaxed text-[#9ca3b5]">
+              يعدّل الرسالة مباشرةً إلى النص البديل ثم يحذفها. يُطلق حدث تعديل ويظهر <span className="font-mono">(edited)</span>، لكنه يغطي اللوجرات التي تستبدل النص فقط.
+            </p>
+          </button>
+        </div>
+      </section>
 
       {/* Section 1: Placeholder */}
       <section aria-labelledby="placeholder-section" className="space-y-4">
