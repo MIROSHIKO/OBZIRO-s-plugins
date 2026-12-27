@@ -762,10 +762,11 @@ export function generateValencedManifestJson(
       format: 1,
       id: VALENCED_PLUGIN_ID,
       name: "SilentWipe",
-      description: `دمج SilentEdit (استبدال nonce بـ ${settings.placeholder}) مع الحذف التلقائي، مع حماية Rate Limit وقائمة إعدادات.`,
+      description: `SilentEdit (nonce replacement) and auto-delete for your own messages with placeholder (${settings.placeholder}) and rate-limit safety.`,
+      icon: "TrashIcon",
       author,
       contributors: [],
-      version: "1.0.0",
+      version: "1.0.1",
       dependencies: {
         "valenced.api": {
           version: ">=1 <2",
@@ -787,10 +788,10 @@ export function generateRepoConfigJson(_repoInput: string): string {
   return JSON.stringify(
     {
       name: "OBZIRO's Plugins",
-      description: "مستودع إضافات Valanced للموبايل الخاص بـ MIROSHIKO",
+      description: "Clean, lightweight plugins for Valenced Mobile by MIROSHIKO.",
       channels: {
         [VALENCED_PLUGIN_ID]: {
-          latest: "1.0.0",
+          latest: "1.0.1",
         },
       },
     },

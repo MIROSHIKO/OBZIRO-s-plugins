@@ -170,8 +170,7 @@ if (existsSync(PLUGINS_DIR)) {
     const esbuildArgs = [
       entry,
       '--bundle',
-      '--format=iife',
-      '--global-name=__valenced_plugin_export',
+      '--format=cjs',
       '--platform=neutral',
       '--target=es2020',
       '--minify',
@@ -194,10 +193,10 @@ if (existsSync(PLUGINS_DIR)) {
     }
     const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
     const rawScript = readFileSync(outJs, 'utf8')
-    const scriptBytes = Buffer.from(
-      `${rawScript}\n(__valenced_plugin_export&&__valenced_plugin_export.default)||__valenced_plugin_export;\n`,
-      'utf8'
-    )
+    // Emit the exact Module-shaped IIFE Valenced's plugin loader expects:
+    // (function(e){ Object.defineProperty(e, Symbol.toStringTag, { value: "Module" }); ... return e; })({})
+    const wrappedScript = `(function(exports){var module={exports:exports};${rawScript}\nif(module.exports&&typeof module.exports==="object"&&!(Symbol.toStringTag in module.exports)){Object.defineProperty(module.exports,Symbol.toStringTag,{value:"Module"});}\nreturn module.exports;})({});\n`
+    const scriptBytes = Buffer.from(wrappedScript, 'utf8')
 
     const zipName = `${id}@${version}.zip`
     const zipPath = join(POOL_DIR, zipName)
@@ -243,7 +242,7 @@ rmSync(join(OUT_DIR, '.stage'), { recursive: true, force: true })
 const indexJson = {
   format: INDEX_FORMAT,
   name: repoConfig.name || "OBZIRO's Plugins",
-  description: repoConfig.description || 'Valenced Mobile plugin repository',
+  description: repoConfig.description || 'Clean, lightweight plugins for Valenced Mobile by MIROSHIKO.',
   ...(repoConfig.icon ? { icon: repoConfig.icon } : {}),
   plugins: pluginsOutput,
 }
@@ -262,7 +261,7 @@ const listItems = builtSummary
 writeFileSync(
   join(OUT_DIR, 'index.html'),
   `<!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -273,12 +272,12 @@ writeFileSync(
     h1{margin:0 0 8px;font-size:28px}
     p{color:#9ca3b5;margin:0 0 24px}
     .box{background:#151821;border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:16px;margin-bottom:24px}
-    .url{display:block;direction:ltr;text-align:left;background:#0b0d12;padding:10px 12px;border-radius:8px;font-family:ui-monospace,monospace;font-size:13px;color:#a5b4fc;overflow-x:auto;margin-top:8px}
+    .url{display:block;background:#0b0d12;padding:10px 12px;border-radius:8px;font-family:ui-monospace,monospace;font-size:13px;color:#a5b4fc;overflow-x:auto;margin-top:8px}
     ul{list-style:none;padding:0;margin:0;display:grid;gap:12px}
     .card{background:#151821;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:14px 16px}
     .row{display:flex;justify-content:space-between;align-items:center}
     .ver{font-family:ui-monospace,monospace;font-size:12px;color:#4ade80}
-    .id,.meta{direction:ltr;text-align:left;font-family:ui-monospace,monospace;font-size:12px;color:#8f96a8;margin-top:4px}
+    .id,.meta{font-family:ui-monospace,monospace;font-size:12px;color:#8f96a8;margin-top:4px}
   </style>
 </head>
 <body>
@@ -286,7 +285,7 @@ writeFileSync(
     <h1>${indexJson.name}</h1>
     <p>${indexJson.description}</p>
     <div class="box">
-      <strong>رابط المستودع داخل Valenced Mobile:</strong>
+      <strong>Repository URL for Valenced Mobile:</strong>
       <code class="url">${indexUrl}</code>
     </div>
     <ul>${listItems}</ul>

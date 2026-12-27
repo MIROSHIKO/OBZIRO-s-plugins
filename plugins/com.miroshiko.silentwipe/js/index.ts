@@ -1,23 +1,12 @@
 /*
- * SilentWipe — Valenced Mobile Plugin (JS-only, zero external npm deps)
+ * SilentWipe — Valenced Mobile Plugin
  * Entry point: plugins/com.miroshiko.silentwipe/js/index.ts
  *
- * Uses verified Valenced Mobile runtime globals:
- * - valenced.modules.finders (getModules) & filters (withName, withProps)
- * - valenced.discord.flux.Stores (AuthenticationStore, MessageStore)
- * - valenced.discord.design.Design (ActionSheet, ActionSheetRow, Button, Stack, TextInput)
- * - valenced.discord.actions.ActionSheetActionCreators.hideActionSheet
- * - valenced.patcher.instead
- * - valenced.utils.discord.lookupGeneratedIconComponent
- * - valenced.components.Page
- * - valenced.react.React / valenced.react.ReactNative
- *
- * Account Safety Notes:
- * - Uses Discord's own internal HTTP module (no fetch, no webhooks, no token reads).
- * - Acts ONLY on the current user's own default (0) or reply (19) messages.
- * - Enforces safe minimum timing floors (250ms edit->delete, 1000ms bulk gap, max 10 bulk).
- * - Handles HTTP 429 retry_after backoff and stops immediately on 401/403/404.
- * - Cleans up all patches and cancels active queues cleanly in stop().
+ * Combines SilentEdit (nonce replacement) with auto-deletion for your own messages.
+ * Uses only verified Valenced Mobile globals and Discord's internal HTTP module:
+ * - No external network requests, no fetch, no token reads.
+ * - Acts only on your own default (0) or reply (19) messages.
+ * - Enforces a minimum 250ms delay floor and HTTP 429 retry_after backoff.
  */
 
 export type EditMethod = "nonce" | "patch";
@@ -30,12 +19,7 @@ export interface SilentWipeConfig {
     jitterEnabled: boolean;
     jitterMs: number;
     doublePass: boolean;
-    skipPinned: boolean;
     showToast: boolean;
-    confirmBulk: boolean;
-    bulkLimit: number;
-    bulkGapMs: number;
-    menuAccent: "blurple" | "emerald" | "slate" | "rose";
 }
 
 export const DEFAULT_CONFIG: SilentWipeConfig = {
@@ -46,25 +30,10 @@ export const DEFAULT_CONFIG: SilentWipeConfig = {
     jitterEnabled: true,
     jitterMs: 180,
     doublePass: false,
-    skipPinned: true,
     showToast: true,
-    confirmBulk: true,
-    bulkLimit: 5,
-    bulkGapMs: 1100,
-    menuAccent: "blurple",
 };
 
-export const MENU_ACCENT_HEX = "#5865f2";
 export const MIN_SAFE_DELAY_MS = 250;
-export const MIN_SAFE_BULK_GAP_MS = 1000;
-export const MAX_SAFE_BULK_COUNT = 10;
-
-export const PLACEHOLDER_PRESETS = [
-    { id: "bold-space", label: "** **", value: "** **" },
-    { id: "zwsp", label: "مخفي (ZWSP)", value: "\u200b" },
-    { id: "dot", label: "نقطة (.)", value: "." },
-    { id: "middot", label: "فاصل (·)", value: "·" },
-] as const;
 
 interface DiscordHTTP {
     post(opts: { url: string; body?: Record<string, unknown> }): Promise<{ body?: { id?: string } }>;
@@ -79,37 +48,31 @@ interface StorageLike {
 }
 
 const activeIds = new Set<string>();
-let bulkCancelRequested = false;
-let bulkRunning = false;
 let runtimeHTTP: DiscordHTTP | null = null;
 let runtimeStorage: StorageLike | null = null;
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-function getValenced(): any {
-    return (globalThis as any).valenced;
-}
-
-function getConfig(): SilentWipeConfig {
-    const raw = runtimeStorage?.cache ?? {};
-    const merged = { ...DEFAULT_CONFIG, ...raw };
-    return {
-        ...merged,
-        editMethod: merged.editMethod === "patch" ? "patch" : "nonce",
-        placeholder: getSafePlaceholder(merged.placeholder),
-        secondaryPlaceholder: getSafePlaceholder(merged.secondaryPlaceholder),
-        delayMs: Math.max(MIN_SAFE_DELAY_MS, Number(merged.delayMs) || MIN_SAFE_DELAY_MS),
-        jitterMs: Math.max(0, Math.min(1000, Number(merged.jitterMs) || 0)),
-        bulkLimit: Math.max(1, Math.min(MAX_SAFE_BULK_COUNT, Math.floor(Number(merged.bulkLimit) || 5))),
-        bulkGapMs: Math.max(MIN_SAFE_BULK_GAP_MS, Number(merged.bulkGapMs) || MIN_SAFE_BULK_GAP_MS),
-    };
-}
-
-export function getSafePlaceholder(raw: string): string {
-    if (!raw || (raw.trim().length === 0 && !/[\u200b-\u200f\u2060\u3164\ufeff]/.test(raw))) {
+function getSafePlaceholder(raw: unknown): string {
+    if (typeof raw !== "string" || raw.length === 0) return "** **";
+    if (raw.trim().length === 0 && !/[\u200b-\u200f\u2060\u3164\ufeff]/.test(raw)) {
         return "** **";
     }
     return raw.slice(0, 100);
+}
+
+function getConfig(raw?: Partial<SilentWipeConfig>): SilentWipeConfig {
+    const merged = { ...DEFAULT_CONFIG, ...(raw ?? runtimeStorage?.cache ?? {}) };
+    return {
+        editMethod: merged.editMethod === "patch" ? "patch" : "nonce",
+        placeholder: getSafePlaceholder(merged.placeholder),
+        secondaryPlaceholder: getSafePlaceholder(merged.secondaryPlaceholder),
+        delayMs: Math.max(MIN_SAFE_DELAY_MS, Math.min(5000, Number(merged.delayMs) || DEFAULT_CONFIG.delayMs)),
+        jitterEnabled: Boolean(merged.jitterEnabled),
+        jitterMs: Math.max(0, Math.min(1000, Number(merged.jitterMs) || 0)),
+        doublePass: Boolean(merged.doublePass),
+        showToast: merged.showToast !== false,
+    };
 }
 
 function getWaitTime(cfg: SilentWipeConfig): number {
@@ -120,8 +83,7 @@ function getWaitTime(cfg: SilentWipeConfig): number {
 
 function getCurrentUserId(): string | null {
     try {
-        const stores = getValenced()?.discord?.flux?.Stores;
-        return stores?.AuthenticationStore?.getId?.() ?? null;
+        return valenced.discord.flux.Stores.AuthenticationStore?.getId?.() ?? null;
     } catch {
         return null;
     }
@@ -129,8 +91,7 @@ function getCurrentUserId(): string | null {
 
 function getMessage(channelId: string, messageId: string): any | null {
     try {
-        const stores = getValenced()?.discord?.flux?.Stores;
-        return stores?.MessageStore?.getMessage?.(channelId, messageId) ?? null;
+        return valenced.discord.flux.Stores.MessageStore?.getMessage?.(channelId, messageId) ?? null;
     } catch {
         return null;
     }
@@ -157,10 +118,6 @@ function isFatalPermissionError(err: any): boolean {
     return status === 401 || status === 403 || status === 404;
 }
 
-export function cancelBulkWipe(): void {
-    bulkCancelRequested = true;
-}
-
 async function performSilentReplace(
     channelId: string,
     messageId: string,
@@ -169,7 +126,7 @@ async function performSilentReplace(
 ): Promise<string | null> {
     if (!runtimeHTTP) return null;
     if (cfg.editMethod === "nonce") {
-        // SilentEdit trick: POST replacement reusing original message snowflake as `nonce`
+        // SilentEdit: POST replacement reusing original message snowflake as `nonce`
         const res = await runtimeHTTP.post({
             url: `/channels/${channelId}/messages`,
             body: { content, nonce: messageId, tts: false },
@@ -195,7 +152,7 @@ export async function silentEditOnly(channelId: string, messageId: string): Prom
         const replacementId = await performSilentReplace(
             channelId,
             messageId,
-            getSafePlaceholder(cfg.placeholder),
+            cfg.placeholder,
             cfg
         );
         if (cfg.editMethod === "nonce" && replacementId) {
@@ -224,12 +181,7 @@ export async function silentWipeMessage(
     activeIds.add(messageId);
     const createdIds: string[] = [];
     try {
-        const rep1 = await performSilentReplace(
-            channelId,
-            messageId,
-            getSafePlaceholder(cfg.placeholder),
-            cfg
-        );
+        const rep1 = await performSilentReplace(channelId, messageId, cfg.placeholder, cfg);
         if (rep1) createdIds.push(rep1);
         await sleep(getWaitTime(cfg));
 
@@ -237,14 +189,14 @@ export async function silentWipeMessage(
             const rep2 = await performSilentReplace(
                 channelId,
                 messageId,
-                getSafePlaceholder(cfg.secondaryPlaceholder),
+                cfg.secondaryPlaceholder,
                 cfg
             );
             if (rep2) createdIds.push(rep2);
             await sleep(Math.max(MIN_SAFE_DELAY_MS, Math.floor(getWaitTime(cfg) * 0.7)));
         }
 
-        // Delete original server-side message first
+        // Delete original server-side message
         await runtimeHTTP.del({ url: `/channels/${channelId}/messages/${messageId}` });
 
         // Clean up temporary nonce replacement message(s)
@@ -284,112 +236,136 @@ function findActionSheet(element: any, ActionSheetComp: any): any {
     return findActionSheet(element.props?.children, ActionSheetComp);
 }
 
-function SettingsComponent(props: { api: { jsonStorage: StorageLike } }) {
-    const v = getValenced();
-    const React = v?.react?.React;
-    const RN = v?.react?.ReactNative;
-    const Page = v?.components?.Page?.default ?? v?.components?.Page;
-    const Design = v?.discord?.design?.Design;
-    if (!React || !RN || !Page || !Design) return null;
+function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStorage: StorageLike } }) {
+    const jsxRuntime = valenced.react.ReactJSXRuntime;
+    const jsx = jsxRuntime.jsx;
+    const jsxs = jsxRuntime.jsxs;
+    const Page = valenced.components.Page?.default ?? valenced.components.Page;
+    const TableRowAssetIcon =
+        valenced.components.TableRowAssetIcon?.default ?? valenced.components.TableRowAssetIcon;
+    const Design = valenced.discord.design.Design;
+    const { TableRowGroup, TableSwitchRow, TextInput, Button, Stack } = Design;
+    const ScrollView = valenced.react.ReactNative?.ScrollView;
 
-    const storage = props.api.jsonStorage;
-    const current = { ...DEFAULT_CONFIG, ...(storage.use?.() ?? storage.cache ?? {}) };
-    const { Button, Stack, TextInput } = Design;
-    const h = React.createElement;
-
+    const cfg = getConfig(storage.use?.() ?? storage.cache);
     const setField = (patch: Partial<SilentWipeConfig>) => storage.set?.(patch);
 
-    return h(
-        RN.ScrollView,
-        { keyboardShouldPersistTaps: "handled" },
-        h(
-            Page,
-            null,
-            h(
-                Stack,
-                { spacing: 12 },
-                h(TextInput, {
-                    label: "النص البديل (Placeholder)",
-                    placeholder: "** **",
-                    defaultValue: current.placeholder,
-                    onChange: (value: string) => {
-                        if (value.length > 0 && value.length <= 100) {
-                            setField({ placeholder: value });
-                        }
-                    },
-                }),
-                h(Button, {
-                    variant: current.editMethod === "nonce" ? "primary" : "secondary",
-                    text:
-                        current.editMethod === "nonce"
-                            ? "الوضع الحالي: SilentEdit (Nonce) ← حذف"
-                            : "الوضع الحالي: تعديل PATCH ← حذف",
-                    onPress: () =>
-                        setField({
-                            editMethod: current.editMethod === "nonce" ? "patch" : "nonce",
-                        }),
-                }),
-                h(Button, {
-                    variant: current.doublePass ? "primary" : "secondary",
-                    text: current.doublePass
-                        ? "التعديل المزدوج: مفعّل"
-                        : "التعديل المزدوج: معطّل",
-                    onPress: () => setField({ doublePass: !current.doublePass }),
-                }),
-                h(TextInput, {
-                    label: "المهلة بين الاستبدال والحذف (مللي ثانية — الحد الأدنى 250)",
-                    placeholder: "450",
-                    defaultValue: String(current.delayMs),
-                    onChange: (value: string) => {
-                        const n = Number(value);
-                        if (Number.isFinite(n) && n >= MIN_SAFE_DELAY_MS && n <= 5000) {
-                            setField({ delayMs: Math.round(n) });
-                        }
-                    },
-                }),
-                h(Button, {
-                    variant: "secondary",
-                    text: "استعادة الإعدادات الافتراضية (** **)",
-                    onPress: () => setField({ ...DEFAULT_CONFIG }),
-                })
-            )
-        )
-    );
+    const content = jsxs(Page, {
+        children: [
+            jsxs(TableRowGroup, {
+                title: "Behavior",
+                children: [
+                    jsx(TableSwitchRow, {
+                        icon: TableRowAssetIcon
+                            ? jsx(TableRowAssetIcon, { name: "PencilIcon" })
+                            : undefined,
+                        label: "SilentEdit (Nonce mode)",
+                        subLabel:
+                            "Replaces messages using their ID as nonce without triggering (edited). Turn off for classic PATCH.",
+                        value: cfg.editMethod === "nonce",
+                        onValueChange: (val: boolean) =>
+                            setField({ editMethod: val ? "nonce" : "patch" }),
+                    }),
+                    jsx(TableSwitchRow, {
+                        icon: TableRowAssetIcon
+                            ? jsx(TableRowAssetIcon, { name: "RetryIcon" })
+                            : undefined,
+                        label: "Double-pass replace",
+                        subLabel: "Applies a second placeholder pass (U+200B by default) before deleting.",
+                        value: cfg.doublePass,
+                        onValueChange: (val: boolean) => setField({ doublePass: val }),
+                    }),
+                    jsx(TableSwitchRow, {
+                        icon: TableRowAssetIcon
+                            ? jsx(TableRowAssetIcon, { name: "ClockIcon" })
+                            : undefined,
+                        label: "Random timing jitter",
+                        subLabel: "Adds slight randomized delay above the base wait time.",
+                        value: cfg.jitterEnabled,
+                        onValueChange: (val: boolean) => setField({ jitterEnabled: val }),
+                    }),
+                ],
+            }),
+            jsxs(Stack, {
+                spacing: 12,
+                children: [
+                    jsx(TextInput, {
+                        label: "Placeholder text",
+                        placeholder: "** **",
+                        defaultValue: cfg.placeholder,
+                        onChange: (value: string) => {
+                            if (
+                                typeof value === "string" &&
+                                value.length > 0 &&
+                                value.length <= 100 &&
+                                (value.trim().length > 0 || /[\u200b-\u200f\u2060\u3164\ufeff]/.test(value))
+                            ) {
+                                setField({ placeholder: value });
+                            }
+                        },
+                    }),
+                    jsx(TextInput, {
+                        label: "Delay before delete (ms, min 250)",
+                        placeholder: "450",
+                        defaultValue: String(cfg.delayMs),
+                        onChange: (value: string) => {
+                            const n = Number(value);
+                            if (Number.isFinite(n) && n >= MIN_SAFE_DELAY_MS && n <= 5000) {
+                                setField({ delayMs: Math.round(n) });
+                            }
+                        },
+                    }),
+                    jsx(Button, {
+                        variant: "secondary",
+                        size: "sm",
+                        text: "Reset to defaults (** **)",
+                        onPress: () => setField({ ...DEFAULT_CONFIG }),
+                    }),
+                ],
+            }),
+        ],
+    });
+
+    return ScrollView ? jsx(ScrollView, { keyboardShouldPersistTaps: "handled", children: content }) : content;
 }
 
-const registerPlugin = (globalThis as any).plugin;
+declare const valenced: any;
+declare const plugin: (def: any) => any;
 
-const definition = {
+export default plugin({
     jsonStorage: {
         load: true,
         default: DEFAULT_CONFIG,
     },
-    start({ cleanup, jsonStorage }: { cleanup: (fn: (() => void) | undefined) => void; jsonStorage: StorageLike }) {
+    start({
+        cleanup,
+        jsonStorage,
+        plugin: pluginMeta,
+    }: {
+        cleanup: (fn: (() => void) | undefined) => void;
+        jsonStorage: StorageLike;
+        plugin: { reportError?: (msg: string) => void };
+    }) {
         runtimeStorage = jsonStorage;
-        const v = getValenced();
-        const finders = v?.modules?.finders;
-        const filters = finders?.filters ?? v?.modules?.finders?.filters;
-        const patcher = v?.patcher;
-        if (!finders?.getModules || !filters?.withProps || !filters?.withName || !patcher?.instead) {
-            return;
-        }
+        const { finders } = valenced.modules;
+        const { instead } = valenced.patcher;
+        const { withName, withProps } = finders.filters;
 
         // Locate Discord's authenticated internal HTTP client
         cleanup(
-            finders.getModules(filters.withProps("HTTP"), (exports: any) => {
+            finders.getModules(withProps("HTTP"), (exports: any) => {
                 if (exports?.HTTP?.post && exports?.HTTP?.del) {
                     runtimeHTTP = exports.HTTP;
                 }
             })
         );
 
-        // Inject SilentWipe actions into mobile LongPressMessageActionSheet
+        // Add SilentWipe actions to the message long-press sheet (own messages only)
         cleanup(
-            finders.getModules(
-                filters.withName("LongPressMessageActionSheet"),
-                (mod: any) => {
-                    const unpatch = patcher.instead(mod, "default", (args: any[], orig: any) => {
-                        const tree = Reflect.apply(orig, undefined, args);
+            finders.getModules(withName("LongPressMessageActionSheet"), (mod: any) => {
+                cleanup(
+                    instead(mod, "default", (args: any[], Sheet: any) => {
+                        const tree = Reflect.apply(Sheet, undefined, args);
                         try {
                             const [{ message, channel }] = args;
                             const meId = getCurrentUserId();
@@ -397,48 +373,44 @@ const definition = {
                                 return tree;
                             }
 
-                            const Design = v?.discord?.design?.Design;
-                            const React = v?.react?.React;
-                            const ActionSheet = Design?.ActionSheet;
-                            const ActionSheetRow = Design?.ActionSheetRow;
-                            const hideSheet = () =>
-                                v?.discord?.actions?.ActionSheetActionCreators?.hideActionSheet?.();
-                            if (!ActionSheet || !ActionSheetRow || !React) return tree;
-
+                            const { ActionSheet, ActionSheetRow } = valenced.discord.design.Design;
+                            const { jsx, jsxs } = valenced.react.ReactJSXRuntime;
                             const sheet = findActionSheet(tree, ActionSheet);
                             if (!sheet?.props) return tree;
 
                             const TrashIcon =
-                                v?.utils?.discord?.lookupGeneratedIconComponent?.("TrashIcon");
-                            const EditIcon =
-                                v?.utils?.discord?.lookupGeneratedIconComponent?.("PencilIcon");
+                                valenced.utils.discord.lookupGeneratedIconComponent?.("TrashIcon");
+                            const PencilIcon =
+                                valenced.utils.discord.lookupGeneratedIconComponent?.("PencilIcon");
 
-                            const h = React.createElement;
-                            const rowGroup = h(
-                                ActionSheetRow.Group,
-                                { key: "silentwipe-group" },
-                                h(ActionSheetRow, {
-                                    label: "حذف صامت (SilentWipe)",
-                                    variant: "danger",
-                                    icon: TrashIcon
-                                        ? h(ActionSheetRow.Icon, { IconComponent: TrashIcon })
-                                        : undefined,
-                                    onPress: () => {
-                                        hideSheet();
-                                        void silentWipeMessage(channel.id, message.id);
-                                    },
-                                }),
-                                h(ActionSheetRow, {
-                                    label: "استبدال SilentEdit فقط",
-                                    icon: EditIcon
-                                        ? h(ActionSheetRow.Icon, { IconComponent: EditIcon })
-                                        : undefined,
-                                    onPress: () => {
-                                        hideSheet();
-                                        void silentEditOnly(channel.id, message.id);
-                                    },
-                                })
-                            );
+                            const closeAndRun = (fn: () => void) => () => {
+                                valenced.discord.actions.ActionSheetActionCreators?.hideActionSheet?.();
+                                fn();
+                            };
+
+                            const rowGroup = jsxs(ActionSheetRow.Group, {
+                                children: [
+                                    jsx(ActionSheetRow, {
+                                        label: "SilentWipe (Edit + Delete)",
+                                        variant: "danger",
+                                        icon: TrashIcon
+                                            ? jsx(ActionSheetRow.Icon, { IconComponent: TrashIcon })
+                                            : undefined,
+                                        onPress: closeAndRun(() => {
+                                            void silentWipeMessage(channel.id, message.id);
+                                        }),
+                                    }),
+                                    jsx(ActionSheetRow, {
+                                        label: "SilentEdit Only",
+                                        icon: PencilIcon
+                                            ? jsx(ActionSheetRow.Icon, { IconComponent: PencilIcon })
+                                            : undefined,
+                                        onPress: closeAndRun(() => {
+                                            void silentEditOnly(channel.id, message.id);
+                                        }),
+                                    }),
+                                ],
+                            }, "silentwipe-actions");
 
                             const children = sheet.props.children;
                             if (Array.isArray(children)) {
@@ -448,23 +420,21 @@ const definition = {
                             } else {
                                 sheet.props.children = [rowGroup];
                             }
-                        } catch {
-                            // Never break Discord's native action sheet on error
+                        } catch (e) {
+                            pluginMeta?.reportError?.(
+                                `SilentWipe action sheet error: ${valenced.utils.error?.getErrorStack?.(e) ?? e}`
+                            );
                         }
                         return tree;
-                    });
-                    cleanup(unpatch);
-                }
-            )
+                    })
+                );
+            })
         );
     },
     stop() {
-        cancelBulkWipe();
         activeIds.clear();
         runtimeHTTP = null;
         runtimeStorage = null;
     },
     SettingsComponent,
-};
-
-export default typeof registerPlugin === "function" ? registerPlugin(definition) : definition;
+});
