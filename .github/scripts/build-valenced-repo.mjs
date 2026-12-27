@@ -163,24 +163,25 @@ if (existsSync(PLUGINS_DIR)) {
     const stageDir = join(OUT_DIR, '.stage', `${id}@${version}`)
     mkdirSync(stageDir, { recursive: true })
 
-    // Bundle plugin JS entry into index.js using esbuild (IIFE format)
+    // Bundle plugin JS entry into index.js using esbuild (IIFE format matching Valenced runtime)
     const scriptName = rawManifest.dist?.script || 'index.js'
     const outJs = join(stageDir, scriptName)
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, 'node_modules/esbuild/bin/esbuild'),
-        entry,
-        '--bundle',
-        '--format=iife',
-        '--global-name=ValencedPlugin',
-        '--platform=neutral',
-        '--target=es2020',
-        '--minify',
-        `--outfile=${outJs}`,
-      ],
-      { stdio: 'inherit' }
-    )
+    const esbuildBin = process.env.ESBUILD_BIN || join(ROOT, 'node_modules/esbuild/bin/esbuild')
+    const esbuildArgs = [
+      entry,
+      '--bundle',
+      '--format=iife',
+      '--global-name=__valenced_plugin_export',
+      '--platform=neutral',
+      '--target=es2020',
+      '--minify',
+      `--outfile=${outJs}`,
+    ]
+    if (esbuildBin.endsWith('.js') || esbuildBin.endsWith('.mjs') || esbuildBin.endsWith('bin/esbuild')) {
+      execFileSync(esbuildBin, esbuildArgs, { stdio: 'inherit' })
+    } else {
+      execFileSync(process.execPath, [esbuildBin, ...esbuildArgs], { stdio: 'inherit' })
+    }
 
     const manifest = {
       format: 1,
@@ -192,7 +193,11 @@ if (existsSync(PLUGINS_DIR)) {
       },
     }
     const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
-    const scriptBytes = readFileSync(outJs)
+    const rawScript = readFileSync(outJs, 'utf8')
+    const scriptBytes = Buffer.from(
+      `${rawScript}\n(__valenced_plugin_export&&__valenced_plugin_export.default)||__valenced_plugin_export;\n`,
+      'utf8'
+    )
 
     const zipName = `${id}@${version}.zip`
     const zipPath = join(POOL_DIR, zipName)
