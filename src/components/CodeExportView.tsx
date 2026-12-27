@@ -78,7 +78,7 @@ export function CodeExportView({
         name: "index.ts",
         path: `plugins/${VALENCED_PLUGIN_ID}/js/index.ts`,
         description:
-          "نقطة دخول JS-only التي تنفّذ نظام التعديل من Loki-vtx (أو PATCH) قبل الحذف التلقائي، ويجمعها القالب إلى index.js.",
+          "نقطة دخول JS-only التي تنفّذ نظام التعديل بـ nonce (أو PATCH) قبل الحذف التلقائي، ويجمعها القالب إلى index.js.",
         content: generatePluginIndexTsx(settings),
         mime: "text/typescript;charset=utf-8",
       },

@@ -107,7 +107,7 @@ export function FloatingMenuModal({
               <p className="truncate text-xs text-[#8f96a8]">
                 <span>
                   {settings.editMethod === "nonce"
-                    ? "نظام Loki (Nonce) ← حذف"
+                    ? "نظام Nonce ← حذف"
                     : "تعديل PATCH ← حذف"}
                 </span>
                 <span className="mx-1.5" aria-hidden="true">·</span>
@@ -146,7 +146,7 @@ export function FloatingMenuModal({
                     : "text-[#8f96a8] hover:text-white"
                 }`}
               >
-                نظام Loki (Nonce)
+                نظام Nonce
               </button>
               <button
                 type="button"

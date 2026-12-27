@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   DEFAULT_SETTINGS,
   applySilentEdit,
@@ -18,6 +22,8 @@ import {
   validatePlaceholder,
   type SimMessage,
 } from "./pluginCore";
+
+const MIN_TEST_DELAY_MS = 250;
 
 const sampleMessages: SimMessage[] = [
   {
@@ -107,7 +113,7 @@ test("getEligibleBulkIds returns only own unpinned idle messages newest-first", 
   assert.deepEqual(limited, ["m4"]);
 });
 
-test("overwrite vs cache logger modes and Loki nonce edit before delete work accurately", () => {
+test("overwrite vs cache logger modes and nonce edit before delete work accurately", () => {
   const nonceReplaced = applySilentEdit(
     sampleMessages[3],
     "** **",
@@ -145,7 +151,7 @@ test("overwrite vs cache logger modes and Loki nonce edit before delete work acc
   assert.equal(directDelete.originalExposed, true);
 });
 
-test("buildSilentEditPayload preserves reply metadata and flags during Loki wipe pass", () => {
+test("buildSilentEditPayload preserves reply metadata and flags during nonce wipe pass", () => {
   const payload = buildSilentEditPayload({
     messageId: "123456789",
     content: "** **",
@@ -187,7 +193,7 @@ test("code generators emit SilentWipe-only plugin code without standalone Silent
   const indexTs = generatePluginIndexTsx(custom);
   assert.ok(indexTs.includes('editMethod: "nonce"'));
   assert.ok(indexTs.includes("replaceDefaultDelete: true"));
-  assert.ok(indexTs.includes("performLokiNonceEdit"));
+  assert.ok(indexTs.includes("performNonceReplace"));
   assert.ok(indexTs.includes("buildSilentEditBody"));
   assert.ok(indexTs.includes("sendMessageWithNonce"));
   assert.ok(indexTs.includes('placeholder: "·"'));
@@ -242,9 +248,9 @@ test("parseGithubRepoInput and Valenced Mobile manifest/readme generators build 
   );
   assert.equal(manifest.format, 1);
   assert.equal(manifest.id, "com.miroshiko.silentwipe");
-  assert.equal(manifest.version, "1.0.6");
+  assert.equal(manifest.version, "1.0.7");
   assert.equal(manifest.author, "MIROSHIKO");
-  assert.deepEqual(manifest.contributors, ["Loki-vtx"]);
+  assert.equal(manifest.contributors, undefined);
   assert.equal(manifest.dependencies["valenced.api"].version, ">=1 <2");
   assert.equal(manifest.dependencies.discord.version, "*");
   assert.equal(manifest.dist.script, "index.js");
@@ -255,4 +261,64 @@ test("parseGithubRepoInput and Valenced Mobile manifest/readme generators build 
   const readme = generateRepoReadmeMd(DEFAULT_SETTINGS, "MIROSHIKO/OBZIRO-s-plugins");
   assert.ok(readme.includes("https://miroshiko.github.io/OBZIRO-s-plugins/"));
   assert.ok(readme.includes("valenced-plugin-template"));
+});
+
+test("429 retry repeats only the failed request and never re-sends the replacement", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "silentwipe-"));
+  const file = join(dir, "plugin.ts");
+  writeFileSync(file, generatePluginIndexTsx(DEFAULT_SETTINGS));
+
+  try {
+    const plugin: any = await import(pathToFileURL(file).href);
+    const calls: string[] = [];
+    let firstDeleteFails = true;
+    const messages: Record<string, any> = {
+      msg1: {
+        id: "msg1",
+        author: { id: "me" },
+        type: 0,
+        content: "secret",
+        channel_id: "chan",
+      },
+    };
+
+    plugin.registerHostBridge({
+      getCurrentUserId: () => "me",
+      getMessage: (_channelId: string, messageId: string) => messages[messageId] ?? null,
+      getChannelMessages: () => Object.values(messages),
+      fetchMessage: async (_channelId: string, messageId: string) =>
+        messages[messageId] ?? null,
+      sendMessageWithNonce: async () => {
+        calls.push("post");
+        return { id: "repl1" };
+      },
+      patchMessage: async () => {
+        calls.push("patch");
+      },
+      deleteMessage: async (_channelId: string, messageId: string) => {
+        calls.push(`del:${messageId}`);
+        if (firstDeleteFails && messageId === "msg1") {
+          firstDeleteFails = false;
+          const err: any = new Error("rate limited");
+          err.status = 429;
+          err.body = { retry_after: 0.05 };
+          throw err;
+        }
+      },
+      notify: (message: string) => calls.push(`notify:${message}`),
+    });
+    plugin.updateConfig({
+      delayMs: MIN_TEST_DELAY_MS,
+      jitterEnabled: false,
+      showToast: false,
+      doublePass: false,
+    });
+
+    const result = await plugin.silentWipeMessage("chan", "msg1");
+
+    assert.deepEqual(calls, ["post", "del:msg1", "del:msg1", "del:repl1"]);
+    assert.equal(result.ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

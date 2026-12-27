@@ -2,7 +2,7 @@
  * SilentWipe — Valenced Mobile Plugin
  * Entry point: plugins/com.miroshiko.silentwipe/js/index.ts
  *
- * Uses Loki-vtx's SilentEdit edit mechanism (GET original -> POST with `nonce: messageId`,
+ * Uses the silent nonce edit mechanism (GET original -> POST with `nonce: messageId`,
  * `mobile_network_type: "wifi"`, preserved flags & message_reference -> immediate DELETE original)
  * followed by a configurable delay and deletion of the replacement message.
  * Also supports classic PATCH mode and replaces Discord's native Delete action by default.
@@ -154,28 +154,44 @@ function isFatalPermissionError(err: any): boolean {
 async function httpRequest(
     method: "get" | "post" | "patch" | "del",
     url: string,
-    options: { body?: Record<string, unknown>; query?: Record<string, unknown> } = {}
+    options: { body?: Record<string, unknown>; query?: Record<string, unknown> } = {},
+    allowRetry = true
 ): Promise<any> {
     if (!runtimeHTTP || typeof runtimeHTTP[method] !== "function") {
         throw new Error("Discord HTTP client is not available yet");
     }
-    const resp = await runtimeHTTP[method]!({
-        url,
-        ...(options.body !== undefined ? { body: options.body } : {}),
-        ...(options.query !== undefined ? { query: options.query } : {}),
-        oldFormErrors: true,
-        rejectWithError: false,
-    });
+    let resp: any;
+    try {
+        resp = await runtimeHTTP[method]!({
+            url,
+            ...(options.body !== undefined ? { body: options.body } : {}),
+            ...(options.query !== undefined ? { query: options.query } : {}),
+            oldFormErrors: true,
+            rejectWithError: false,
+        });
+    } catch (thrown) {
+        const retryMs = allowRetry ? getRetryAfterMs(thrown) : null;
+        if (retryMs === null) throw thrown;
+        await sleep(retryMs);
+        return httpRequest(method, url, options, false);
+    }
     if (resp && resp.ok === false) {
         const err: any = new Error(resp?.body?.message || `Request failed (${resp?.status ?? "error"})`);
         err.status = resp.status;
         err.body = resp.body;
+        // Retry the failed request only; retrying the whole wipe would send the
+        // replacement twice and leave a placeholder message behind.
+        const retryMs = allowRetry ? getRetryAfterMs(err) : null;
+        if (retryMs !== null) {
+            await sleep(retryMs);
+            return httpRequest(method, url, options, false);
+        }
         throw err;
     }
     return resp;
 }
 
-// Fetches full server message so flags & reply metadata are preserved during Loki-vtx nonce edit
+// Fetches full server message so flags & reply metadata are preserved during nonce edit
 async function fetchOriginalMessage(channelId: string, messageId: string): Promise<any | null> {
     if (runtimeHTTP?.get) {
         try {
@@ -194,7 +210,7 @@ async function fetchOriginalMessage(channelId: string, messageId: string): Promi
     return getMessage(channelId, messageId);
 }
 
-// Loki-vtx SilentEdit payload builder: preserves flags, mobile_network_type, and reply allowed_mentions
+// Nonce edit payload builder: preserves flags, mobile_network_type, and reply allowed_mentions
 function buildSilentEditBody(
     msg: any,
     nonceId: string,
@@ -228,8 +244,8 @@ function buildSilentEditBody(
     return body;
 }
 
-// Executes Loki-vtx's exact edit step: POST replacement with `nonce = targetId`, then immediately delete targetId
-async function performLokiNonceEdit(
+// Executes the nonce edit step: POST replacement with `nonce = targetId`, then immediately delete targetId
+async function performNonceReplace(
     channelId: string,
     targetId: string,
     content: string,
@@ -246,8 +262,7 @@ async function performLokiNonceEdit(
 
 async function silentWipeMessage(
     channelId: string,
-    messageId: string,
-    allowSingleRetryOn429 = true
+    messageId: string
 ): Promise<{ ok: boolean; rateLimited: boolean; fatal: boolean }> {
     if (!runtimeHTTP) {
         notify("SILENTWIPE_NO_HTTP", "SilentWipe: HTTP client not ready yet.", "failure");
@@ -267,8 +282,8 @@ async function silentWipeMessage(
                 ? await fetchOriginalMessage(channelId, messageId)
                 : message;
 
-            // Step 1: Loki-vtx SilentEdit (POST placeholder with nonce = messageId, then delete original)
-            let currentReplacementId = await performLokiNonceEdit(
+            // Step 1: Nonce edit (POST placeholder with nonce = messageId, then delete original)
+            let currentReplacementId = await performNonceReplace(
                 channelId,
                 messageId,
                 cfg.placeholder,
@@ -280,7 +295,7 @@ async function silentWipeMessage(
             await sleep(getWaitTime(cfg));
 
             if (cfg.doublePass && currentReplacementId) {
-                currentReplacementId = await performLokiNonceEdit(
+                currentReplacementId = await performNonceReplace(
                     channelId,
                     currentReplacementId,
                     cfg.secondaryPlaceholder,
@@ -315,11 +330,6 @@ async function silentWipeMessage(
         return { ok: true, rateLimited: false, fatal: false };
     } catch (err) {
         const retryMs = getRetryAfterMs(err);
-        if (retryMs !== null && allowSingleRetryOn429) {
-            await sleep(retryMs);
-            activeIds.delete(messageId);
-            return silentWipeMessage(channelId, messageId, false);
-        }
         notify(
             "SILENTWIPE_FAIL",
             retryMs !== null ? "SilentWipe rate-limited. Try again shortly." : "SilentWipe failed.",
@@ -521,9 +531,9 @@ function SettingsComponent({ api: { jsonStorage: storage } }: { api: { jsonStora
                         icon: TableRowAssetIcon
                             ? jsx(TableRowAssetIcon, { name: "PencilIcon" })
                             : undefined,
-                        label: "Loki Edit System (Nonce mode)",
+                        label: "Nonce Edit System",
                         subLabel:
-                            "Edits using Loki-vtx's nonce replacement (POST with nonce + immediate delete) before final wipe. Turn off for server PATCH edit.",
+                            "Edits using nonce replacement (POST with nonce + immediate delete) before final wipe. Turn off for server PATCH edit.",
                         value: editMethod === "nonce",
                         onValueChange: (val: boolean) =>
                             setField({ editMethod: val ? "nonce" : "patch" }),

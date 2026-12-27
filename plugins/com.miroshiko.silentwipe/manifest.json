@@ -2,11 +2,10 @@
   "format": 1,
   "id": "com.miroshiko.silentwipe",
   "name": "SilentWipe",
-  "description": "SilentWipe for Valenced Mobile: edits your message using Loki-vtx's silent nonce replacement (or PATCH) before auto-deleting it.",
+  "description": "SilentWipe for Valenced Mobile: edits your message using silent nonce replacement (or PATCH) before auto-deleting it.",
   "icon": "TrashIcon",
   "author": "MIROSHIKO",
-  "contributors": ["Loki-vtx"],
-  "version": "1.0.6",
+  "version": "1.0.7",
   "dependencies": {
     "valenced.api": {
       "version": ">=1 <2"

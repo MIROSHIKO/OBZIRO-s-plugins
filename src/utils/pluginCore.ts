@@ -283,7 +283,7 @@ export function applySilentEdit(
   return {
     ...message,
     content: nextContent,
-    // Loki nonce replacement swaps visually without emitting MESSAGE_UPDATE or (edited)
+    // Nonce replacement swaps visually without emitting MESSAGE_UPDATE or (edited)
     edited: editMethod === "patch",
     phase: nextPhase,
     phaseDurationMs: durationMs,
@@ -479,7 +479,7 @@ export function generatePluginIndexTsx(settings: PluginSettings): string {
  * Entry point: plugins/${VALENCED_PLUGIN_ID}/js/index.ts
  * Bundles via valenced-plugin-template -> dist/index.js (declared in manifest.json "dist.script")
  *
- * Uses Loki-vtx's edit mechanism (GET original -> POST with \`nonce: messageId\`,
+ * Uses the silent nonce edit mechanism (GET original -> POST with \`nonce: messageId\`,
  * \`mobile_network_type: "wifi"\`, preserved flags & message_reference -> immediate DELETE original)
  * followed by a configurable delay and deletion of the replacement message.
  * Also supports classic PATCH mode and safe HTTP 429 retry_after backoff.
@@ -541,7 +541,7 @@ export interface ValencedHostBridge {
     getChannelMessages(channelId: string): any[];
     fetchMessage?(channelId: string, messageId: string): Promise<any | null>;
     /**
-     * Loki-vtx nonce replacement: POST /channels/:channelId/messages with
+     * nonce replacement: POST /channels/:channelId/messages with
      * { content, nonce: targetMessageId, flags, mobile_network_type, message_reference? }.
      */
     sendMessageWithNonce(
@@ -660,7 +660,20 @@ function isFatalPermissionError(err: any): boolean {
     return status === 401 || status === 403 || status === 404;
 }
 
-async function performLokiNonceEdit(
+// Retries a single request after \`retry_after\` so a 429 never re-runs the whole wipe
+// (re-running it would delete the original twice and leak a placeholder message).
+async function withRetry429<T>(run: () => Promise<T>): Promise<T> {
+    try {
+        return await run();
+    } catch (err) {
+        const retryMs = getRetryAfterMs(err);
+        if (retryMs === null) throw err;
+        await sleep(retryMs);
+        return run();
+    }
+}
+
+async function performNonceReplace(
     channelId: string,
     targetId: string,
     content: string,
@@ -672,16 +685,17 @@ async function performLokiNonceEdit(
         (await host.fetchMessage?.(channelId, targetId)) ??
         host.getMessage(channelId, targetId);
     const body = buildSilentEditBody(msg, targetId, content);
-    const sent = await host.sendMessageWithNonce(channelId, content, targetId, body);
+    const sent = await withRetry429(() =>
+        host!.sendMessageWithNonce(channelId, content, targetId, body)
+    );
     const newId = typeof sent?.id === "string" ? sent.id : null;
-    await host.deleteMessage(channelId, targetId);
+    await withRetry429(() => host!.deleteMessage(channelId, targetId));
     return newId && newId !== targetId ? newId : null;
 }
 
 export async function silentWipeMessage(
     channelId: string,
-    messageId: string,
-    allowSingleRetryOn429 = true
+    messageId: string
 ): Promise<{ ok: boolean; rateLimited: boolean; fatal: boolean }> {
     if (!host) return { ok: false, rateLimited: false, fatal: true };
     const meId = host.getCurrentUserId();
@@ -697,7 +711,7 @@ export async function silentWipeMessage(
                 ? ((await host.fetchMessage?.(channelId, messageId)) ?? message)
                 : message;
 
-            let replacementId = await performLokiNonceEdit(
+            let replacementId = await performNonceReplace(
                 channelId,
                 messageId,
                 getSafePlaceholder(config.placeholder),
@@ -706,7 +720,7 @@ export async function silentWipeMessage(
             await sleep(getWaitTime());
 
             if (config.doublePass && replacementId) {
-                replacementId = await performLokiNonceEdit(
+                replacementId = await performNonceReplace(
                     channelId,
                     replacementId,
                     getSafePlaceholder(config.secondaryPlaceholder),
@@ -716,30 +730,32 @@ export async function silentWipeMessage(
             }
 
             if (replacementId) {
-                await host.deleteMessage(channelId, replacementId);
+                await withRetry429(() => host!.deleteMessage(channelId, replacementId!));
             }
         } else {
-            await host.patchMessage(channelId, messageId, getSafePlaceholder(config.placeholder));
+            await withRetry429(() =>
+                host!.patchMessage(channelId, messageId, getSafePlaceholder(config.placeholder))
+            );
             await sleep(getWaitTime());
 
             if (config.doublePass) {
-                await host.patchMessage(channelId, messageId, getSafePlaceholder(config.secondaryPlaceholder));
+                await withRetry429(() =>
+                    host!.patchMessage(
+                        channelId,
+                        messageId,
+                        getSafePlaceholder(config.secondaryPlaceholder)
+                    )
+                );
                 await sleep(Math.max(MIN_SAFE_DELAY_MS, Math.floor(getWaitTime() * 0.7)));
             }
 
-            await host.deleteMessage(channelId, messageId);
+            await withRetry429(() => host!.deleteMessage(channelId, messageId));
         }
 
         if (config.showToast) host.notify?.("تم الحذف الصامت بنجاح", "success");
         return { ok: true, rateLimited: false, fatal: false };
     } catch (err) {
-        const retryMs = getRetryAfterMs(err);
-        if (retryMs !== null) {
-            if (allowSingleRetryOn429) {
-                await sleep(retryMs);
-                activeIds.delete(messageId);
-                return silentWipeMessage(channelId, messageId, false);
-            }
+        if (getRetryAfterMs(err) !== null) {
             if (config.showToast) {
                 host.notify?.("توقف مؤقت بسبب حد الطلبات (429)", "error");
             }
@@ -831,11 +847,10 @@ export function generateValencedManifestJson(
       format: 1,
       id: VALENCED_PLUGIN_ID,
       name: "SilentWipe",
-      description: `SilentWipe for Valenced Mobile: edits your message using Loki-vtx's silent nonce replacement (or PATCH) to (${settings.placeholder}) before auto-deleting it.`,
+      description: `SilentWipe for Valenced Mobile: edits your message using silent nonce replacement (or PATCH) to (${settings.placeholder}) before auto-deleting it.`,
       icon: "TrashIcon",
       author,
-      contributors: ["Loki-vtx"],
-      version: "1.0.6",
+      version: "1.0.7",
       dependencies: {
         "valenced.api": {
           version: ">=1 <2",
@@ -860,7 +875,7 @@ export function generateRepoConfigJson(_repoInput: string): string {
       description: "Clean, lightweight plugins for Valenced Mobile by MIROSHIKO.",
       channels: {
         [VALENCED_PLUGIN_ID]: {
-          latest: "1.0.6",
+          latest: "1.0.7",
         },
       },
     },
@@ -919,7 +934,7 @@ ${pagesUrl}
 
 ## الأمان والحماية المدمجة داخل SilentWipe
 
-- ينفّذ تعديل نظام \`Loki-vtx\` (\`POST\` بـ \`nonce = message.id\` وحذف الأصل فوراً ثم حذف البديل بعد المهلة، أو \`PATCH\` عند اختياره) عند حذف الرسالة.
+- ينفّذ تعديل نظام \`nonce\` (\`POST\` بـ \`nonce = message.id\` وحذف الأصل فوراً ثم حذف البديل بعد المهلة، أو \`PATCH\` عند اختياره) عند حذف الرسالة.
 - الإعداد الافتراضي للتعديل قبل الحذف: \`${settings.placeholder}\` مع مهلة آمنة \`${Math.max(250, settings.delayMs)}ms\`.
 - لا توجد أي اتصالات خارجية (\`fetch\` / webhooks / telemetry) أو قراءة لتوكن الحساب.
 - يعمل فقط على رسائلك العادية (\`0\`) والردود (\`19\`)، ويتجاهل رسائل النظام والمثبتة.

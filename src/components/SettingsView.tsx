@@ -103,7 +103,7 @@ export function SettingsView({
             مسار التحويل الحالي
           </h2>
           <span className="text-xs text-[#8f96a8] tabular-nums">
-            {settings.editMethod === "nonce" ? "نظام Loki (Nonce)" : "تعديل PATCH"} ·{" "}
+            {settings.editMethod === "nonce" ? "نظام Nonce" : "تعديل PATCH"} ·{" "}
             {settings.doublePass ? "تعديل مزدوج" : "تعديل واحد"} ·{" "}
             <span className="font-mono">{settings.delayMs}ms</span>
             {settings.jitterEnabled ? ` + حتى ${settings.jitterMs}ms` : ""}
@@ -147,14 +147,14 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Method: Loki Nonce vs Classic PATCH */}
+      {/* Method: Nonce vs Classic PATCH */}
       <section aria-labelledby="method-section" className="space-y-3">
         <div className="border-b border-white/8 pb-2.5">
           <h2 id="method-section" className="text-base font-semibold text-white">
             طريقة التعديل قبل الحذف
           </h2>
           <p className="mt-1 text-xs text-[#8f96a8]">
-            عند حذف الرسالة، يمكنك استخدام نظام <span className="font-mono text-[#c5cad6]">Loki (nonce)</span> أو التعديل المباشر <span className="font-mono text-[#c5cad6]">PATCH</span> لتغيير نص الرسالة على السيرفر قبل الحذف.
+            عند حذف الرسالة، يمكنك استخدام نظام <span className="font-mono text-[#c5cad6]">Nonce</span> أو التعديل المباشر <span className="font-mono text-[#c5cad6]">PATCH</span> لتغيير نص الرسالة على السيرفر قبل الحذف.
           </p>
         </div>
 
@@ -174,10 +174,10 @@ export function SettingsView({
             }`}
           >
             <div className="text-sm font-semibold">
-              نظام Loki بالـ Nonce (الافتراضي)
+              نظام Nonce (الافتراضي)
             </div>
             <p className="mt-1 text-xs leading-relaxed text-[#9ca3b5]">
-              ينفذ استبدال <span className="font-mono">Loki</span> (<span className="font-mono">POST</span> بـ <span className="font-mono">nonce = ID</span> + حذف الأصل فوراً) ثم ينتظر المهلة ويحذف البديل. لا يطلق <span className="font-mono">MESSAGE_UPDATE</span>.
+              ينفذ استبدال <span className="font-mono">nonce</span> (<span className="font-mono">POST</span> بـ <span className="font-mono">nonce = ID</span> + حذف الأصل فوراً) ثم ينتظر المهلة ويحذف البديل. لا يطلق <span className="font-mono">MESSAGE_UPDATE</span>.
             </p>
           </button>
 

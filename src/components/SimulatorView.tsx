@@ -115,7 +115,7 @@ export function SimulatorView({
           <p className="mt-1.5 text-sm text-[#9ca3b5]">
             <span>
               {settings.editMethod === "nonce"
-                ? "الوضع: تعديل Loki (nonce) ← حذف تلقائي"
+                ? "الوضع: تعديل Nonce ← حذف تلقائي"
                 : "الوضع: تعديل PATCH ← حذف تلقائي"}
             </span>
             <span className="mx-1.5" aria-hidden="true">·</span>
@@ -300,7 +300,7 @@ export function SimulatorView({
                               <span>
                                 {msg.phase === "editing" &&
                                   (settings.editMethod === "nonce"
-                                    ? "الخطوة 1: تعديل Loki بـ nonce وحذف الأصل..."
+                                    ? "الخطوة 1: تعديل nonce وحذف الأصل..."
                                     : "الخطوة 1: تعديل السيرفر عبر PATCH...")}
                                 {msg.phase === "editing_pass2" && "الخطوة 2: الاستبدال المزدوج..."}
                                 {msg.phase === "deleting" && "الخطوة الأخيرة: حذف الأصل والبديل تلقائياً..."}
