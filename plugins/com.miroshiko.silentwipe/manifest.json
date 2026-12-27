@@ -6,7 +6,7 @@
   "icon": "TrashIcon",
   "author": "MIROSHIKO",
   "contributors": [],
-  "version": "1.0.2",
+  "version": "1.0.3",
   "dependencies": {
     "valenced.api": {
       "version": ">=1 <2"
