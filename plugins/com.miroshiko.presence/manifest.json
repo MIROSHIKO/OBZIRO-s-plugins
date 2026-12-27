@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "com.miroshiko.presence",
+  "name": "Presence Everywhere",
+  "description": "Shows a live status dot (online / idle / DND / offline) on every avatar, plus a small platform badge (mobile / desktop / web) for the device the user is currently on.",
+  "icon": "UserStatusIcon",
+  "author": "MIROSHIKO",
+  "contributors": [],
+  "version": "0.1.0",
+  "dependencies": {
+    "valenced.api": {
+      "version": ">=1 <2"
+    },
+    "discord": {
+      "version": "*"
+    }
+  },
+  "dist": {
+    "script": "index.js"
+  }
+}

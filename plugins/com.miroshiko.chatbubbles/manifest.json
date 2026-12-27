@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "com.miroshiko.chatbubbles",
+  "name": "Chat Bubbles",
+  "description": "iMessage / Messenger style message bubbles: your messages on one side, everyone else's on the other, with rounded glassy bubbles and custom colors.",
+  "icon": "ChatBubbleIcon",
+  "author": "MIROSHIKO",
+  "contributors": [],
+  "version": "0.1.0",
+  "dependencies": {
+    "valenced.api": {
+      "version": ">=1 <2"
+    },
+    "discord": {
+      "version": "*"
+    }
+  },
+  "dist": {
+    "script": "index.js"
+  }
+}

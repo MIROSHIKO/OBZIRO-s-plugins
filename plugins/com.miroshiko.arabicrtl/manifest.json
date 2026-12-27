@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "com.miroshiko.arabicrtl",
+  "name": "Arabic RTL Fix",
+  "description": "Fixes mixed Arabic/English text direction and alignment in chat so Arabic messages read right-to-left with correct punctuation order.",
+  "icon": "TextIcon",
+  "author": "MIROSHIKO",
+  "contributors": [],
+  "version": "0.1.0",
+  "dependencies": {
+    "valenced.api": {
+      "version": ">=1 <2"
+    },
+    "discord": {
+      "version": "*"
+    }
+  },
+  "dist": {
+    "script": "index.js"
+  }
+}

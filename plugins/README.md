@@ -14,7 +14,19 @@ https://miroshiko.github.io/OBZIRO-s-plugins/
 ```text
 repo.config.json
 plugins/
-  com.miroshiko.liquidglass/
+  com.miroshiko.liquidglass/     # Liquid Glass theme engine
+    manifest.json
+    js/
+      index.ts
+  com.miroshiko.arabicrtl/       # Arabic/English RTL fix
+    manifest.json
+    js/
+      index.ts
+  com.miroshiko.chatbubbles/     # iMessage/Messenger bubbles
+    manifest.json
+    js/
+      index.ts
+  com.miroshiko.presence/        # status dot + platform badge everywhere
     manifest.json
     js/
       index.ts
