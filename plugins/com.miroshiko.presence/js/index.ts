@@ -46,6 +46,7 @@ const PLATFORM_GLYPH: Record<string, string> = {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 let storageRef: any = null;
+let patchedCount = 0;
 
 function safeHex(value: unknown, fallback: string): string {
     return typeof value === "string" && HEX.test(value.trim()) ? value.trim() : fallback;
@@ -186,9 +187,11 @@ function patchModule(mod: any, cleanup: (fn?: () => void) => void): void {
     if (!mod) return;
     const def = mod.default ?? mod;
     if (def && typeof def.render === "function") {
-        patchMethod(def, "render", cleanup);
+        if (patchMethod(def, "render", cleanup)) patchedCount++;
     } else if (typeof def === "function") {
-        patchMethod(mod, "default", cleanup);
+        if (patchMethod(mod, "default", cleanup)) patchedCount++;
+    } else if (def && typeof def.type === "function") {
+        if (patchMethod(def, "type", cleanup)) patchedCount++;
     }
 }
 
@@ -322,6 +325,16 @@ export default plugin({
             patchAvatars(cleanup);
         } catch {
             // never break the client
+        }
+        try {
+            setTimeout(() => {
+                valenced.discord?.actions?.ToastActionCreators?.open?.("PRESENCE_DIAG", {
+                    variant: patchedCount > 0 ? "default" : "failure",
+                    text: `Presence Everywhere: patched ${patchedCount} avatar module(s)`,
+                });
+            }, 1500);
+        } catch {
+            // ignore
         }
         jsonStorage
             .get?.()
