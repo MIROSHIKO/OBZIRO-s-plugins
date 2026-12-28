@@ -758,7 +758,7 @@ function patchColorTokens(cleanup: (fn: (() => void) | undefined) => void): void
 
                         if (ElevatedGlassSurfaces.has(name)) {
                             const baseHex = isLight ? preset.lightFloating : preset.darkFloating;
-                            const alpha = Math.min(0.72, 0.14 + cfg.glassOpacity * 0.6);
+                            const alpha = Math.min(0.6, 0.05 + cfg.glassOpacity * 0.42);
                             return hexWithAlpha(baseHex, alpha);
                         }
 
@@ -778,8 +778,8 @@ function patchColorTokens(cleanup: (fn: (() => void) | undefined) => void): void
                                           : preset.darkCard;
                                 const alpha =
                                     name === "CHAT_BACKGROUND" || name === "BACKGROUND_BASE_LOWEST"
-                                        ? Math.max(0.1, cfg.glassOpacity * 0.6)
-                                        : gradientDimming ?? 0.12 + cfg.glassOpacity * 0.55;
+                                        ? Math.max(0.03, cfg.glassOpacity * 0.38)
+                                        : gradientDimming ?? 0.03 + cfg.glassOpacity * 0.36;
                                 return hexWithAlpha(baseHex, alpha);
                             }
                         }
@@ -830,7 +830,7 @@ function patchBackgrounds(
         const uri = imageFailed
             ? createProceduralBackdropUri(preset, isLight)
             : getActiveWallpaperUri(cfg, isLight);
-        const weight = 0.92;
+        const weight = 1;
 
         const children: any[] = [
             jsx(Image, {
@@ -999,9 +999,21 @@ function patchLiquidGlassComponents(cleanup: (fn: (() => void) | undefined) => v
         const specularColor = hexWithAlpha("#ffffff", Math.min(0.9, cfg.rimIntensity * 2.2));
         const radius = cfg.cornerRadius;
 
-        // Card/TableRowGroup are intentionally left untouched: forcing borders and
-        // radii onto Discord's grouped rows breaks their shared layout.
-        if (type === Design.ActionSheet || type === Design.BottomSheet) {
+        // Grouped rows get a translucent fill only (no border/radius overrides,
+        // which used to break Discord's shared row layout).
+        if (
+            (Design.TableRowGroup && type === Design.TableRowGroup) ||
+            (Design.Card && type === Design.Card)
+        ) {
+            const glassFill = hexWithAlpha(
+                isLight ? preset.lightCard : preset.darkCard,
+                Math.min(0.55, 0.05 + cfg.glassOpacity * 0.38)
+            );
+            args[1] = {
+                ...props,
+                style: [props.style, { backgroundColor: glassFill, borderCurve: "continuous" }],
+            };
+        } else if (type === Design.ActionSheet || type === Design.BottomSheet) {
             const sheetFill = hexWithAlpha(
                 isLight ? preset.lightFloating : preset.darkFloating,
                 Math.min(0.82, 0.2 + cfg.glassOpacity * 0.6)
