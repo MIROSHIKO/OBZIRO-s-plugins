@@ -326,16 +326,6 @@ export default plugin({
         } catch {
             // never break the client
         }
-        try {
-            setTimeout(() => {
-                valenced.discord?.actions?.ToastActionCreators?.open?.("PRESENCE_DIAG", {
-                    variant: patchedCount > 0 ? "default" : "failure",
-                    text: `Presence Everywhere: patched ${patchedCount} avatar module(s)`,
-                });
-            }, 1500);
-        } catch {
-            // ignore
-        }
         jsonStorage
             .get?.()
             .then((saved: any) => {
