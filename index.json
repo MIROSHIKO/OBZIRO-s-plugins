@@ -1,0 +1,79 @@
+{
+  "format": 1,
+  "name": "OBZIRO's Plugins",
+  "description": "Clean, lightweight plugins for Valenced Mobile by MIROSHIKO.",
+  "plugins": {
+    "com.miroshiko.arabicrtl": {
+      "name": "Arabic RTL Fix",
+      "description": "Fixes mixed Arabic/English text direction and alignment in chat so Arabic messages read right-to-left with correct punctuation order.",
+      "author": "MIROSHIKO",
+      "icon": "TextIcon",
+      "channels": {
+        "latest": "0.1.1"
+      },
+      "versions": {
+        "0.1.1": {
+          "url": "https://raw.githubusercontent.com/MIROSHIKO/OBZIRO-s-plugins/gh-pages/pool/com.miroshiko.arabicrtl@0.1.1.zip",
+          "sha256": "02f7f92248bfe15e12164814ccfb38fc15f0950c58c3b6b8c7f6d6c3521c4bd9",
+          "size": 2172,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        }
+      }
+    },
+    "com.miroshiko.liquidglass": {
+      "name": "LiquidGlass",
+      "description": "True refractive Liquid Glass theme engine for Discord Mobile (Android 10+ & iOS) with frosted surfaces, specular edge rims, custom wallpapers, and live controls.",
+      "author": "MIROSHIKO",
+      "icon": "PaintPaletteIcon",
+      "channels": {
+        "latest": "1.0.4"
+      },
+      "versions": {
+        "1.0.4": {
+          "url": "https://raw.githubusercontent.com/MIROSHIKO/OBZIRO-s-plugins/gh-pages/pool/com.miroshiko.liquidglass@1.0.4.zip",
+          "sha256": "b2103d7136468434c0ec2d1c66b99b45a3bd023b4c37d1650e1a2dba89d279c2",
+          "size": 8780,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        }
+      }
+    },
+    "com.miroshiko.presence": {
+      "name": "Presence Everywhere",
+      "description": "Shows a live status dot (online / idle / DND / offline) on every avatar, plus a small platform badge (mobile / desktop / web) for the device the user is currently on.",
+      "author": "MIROSHIKO",
+      "icon": "UserStatusIcon",
+      "channels": {
+        "latest": "0.1.5"
+      },
+      "versions": {
+        "0.1.5": {
+          "url": "https://raw.githubusercontent.com/MIROSHIKO/OBZIRO-s-plugins/gh-pages/pool/com.miroshiko.presence@0.1.5.zip",
+          "sha256": "ebbffc6f58205a488d785e832a5d73cab6635400ebeb0fc99efd7a57bb4b3d88",
+          "size": 2850,
+          "dependencies": {
+            "valenced.api": {
+              "version": ">=1 <2"
+            },
+            "discord": {
+              "version": "*"
+            }
+          }
+        }
+      }
+    }
+  }
+}
