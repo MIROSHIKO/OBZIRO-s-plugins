@@ -1,0 +1,171 @@
+namespace notflix_core
+
+/// Channel order the server reports when a stems track is measured as quad.
+pub const DEFAULT_ORDER: [str; 4] = ["vocals", "music", "effects", "silence"]
+
+/// Four-decimal fixed formatting with the same rounding as Dart's
+/// `toStringAsFixed(4)`, so filter strings stay byte-identical between the
+/// Dart client and this library.
+pub fn fixed4(x: f64) -> str {
+    let scaled = std.f64.round(x * 10000.0).to_i64()
+    let neg = scaled < 0
+    let mag = if neg { 0 - scaled } else { scaled }
+    let s = ""
+    if neg {
+        s.push("-")
+    }
+    std.text.push_i64(mut s, mag / 10000)
+    s.push(".")
+    let frac: i64 = mag % 10000
+    let digits: [i64; 4] = [frac / 1000, (frac / 100) % 10, (frac / 10) % 10, frac % 10]
+    for i in 0..4 {
+        std.text.push_i64(mut s, digits[i])
+    }
+    s
+}
+
+/// mpv `af` value for the two-stem (legacy) mixer.
+pub fn audio_mix_filter(vocal_gain: f64, music_gain: f64) -> str {
+    let v = std.f64.clamp(vocal_gain, 0.0, 1.0)
+    let m = std.f64.clamp(music_gain, 0.0, 1.0)
+    if v > 0.995 && m > 0.995 {
+        return ""
+    }
+    let a = fixed4(0.5 * (v + m))
+    let b_value = 0.5 * (v - m)
+    let b = fixed4(b_value)
+    let b_term = ""
+    if b_value < 0.0 {
+        b_term.push(b)
+    } else {
+        b_term.push("+")
+        b_term.push(b)
+    }
+    let out = "lavfi=[pan=stereo|c0="
+    out.push(a)
+    out.push("*c0")
+    out.push(b_term)
+    out.push("*c1|c1=")
+    out.push(a)
+    out.push("*c0")
+    out.push(b_term)
+    out.push("*c1]")
+    out
+}
+
+fn gain_of(stem: str, v: f64, m: f64, e: f64) -> f64 {
+    if stem == "vocals" {
+        v
+    } else if stem == "music" {
+        m
+    } else if stem == "effects" {
+        e
+    } else {
+        0.0
+    }
+}
+
+/// mpv `af` value for the 4-channel AI stems track. Each channel carries one
+/// stem, so muting music never takes the sound effects with it.
+pub fn stem_mix_filter(vocal_gain: f64, music_gain: f64, effect_gain: f64, channels: u64, order: [str]) -> str {
+    let v = std.f64.clamp(vocal_gain, 0.0, 1.0)
+    let m = std.f64.clamp(music_gain, 0.0, 1.0)
+    let e = std.f64.clamp(effect_gain, 0.0, 1.0)
+    if channels < 3 {
+        let a = fixed4(0.5 * v)
+        let b = fixed4(0.5 * m)
+        let out = "lavfi=[pan=stereo|c0="
+        out.push(a)
+        out.push("*c0+")
+        out.push(b)
+        out.push("*c1|c1=")
+        out.push(a)
+        out.push("*c0+")
+        out.push(b)
+        out.push("*c1]")
+        return out
+    }
+    let terms = Vec.new<str>()
+    for i in 0..channels {
+        let stem = if i < order.len() { order[i] } else { "silence" }
+        let t = fixed4(gain_of(stem, v, m, e))
+        t.push("*c")
+        std.text.push_u64(mut t, i)
+        terms.push(move t)
+    }
+    let blend = std.text.join(terms, "+")
+    let out = "lavfi=[pan=stereo|c0="
+    out.push(blend)
+    out.push("|c1=")
+    out.push(blend)
+    out.push("]")
+    out
+}
+
+test "fixed4 rounds like dart" {
+    assert fixed4(0.0) == "0.0000"
+    assert fixed4(1.0) == "1.0000"
+    assert fixed4(0.5) == "0.5000"
+    assert fixed4(0.12345) == "0.1235"
+    assert fixed4(0.0 - 0.5) == "-0.5000"
+}
+
+test "legacy mixer matches dart buildAudioMixFilter" {
+    assert audio_mix_filter(1.0, 0.0) == "lavfi=[pan=stereo|c0=0.5000*c0+0.5000*c1|c1=0.5000*c0+0.5000*c1]"
+    assert audio_mix_filter(0.0, 1.0) == "lavfi=[pan=stereo|c0=0.5000*c0-0.5000*c1|c1=0.5000*c0-0.5000*c1]"
+    assert audio_mix_filter(1.0, 1.0) == ""
+    assert audio_mix_filter(2.0, 1.0) == ""
+}
+
+test "stem mixer uses the measured channel order" {
+    let quad = stem_mix_filter(1.0, 0.5, 1.0, 4, DEFAULT_ORDER)
+    assert quad == "lavfi=[pan=stereo|c0=1.0000*c0+0.5000*c1+1.0000*c2+0.0000*c3|c1=1.0000*c0+0.5000*c1+1.0000*c2+0.0000*c3]"
+    let swapped: [str; 4] = ["vocals", "effects", "music", "silence"]
+    let alt = stem_mix_filter(1.0, 0.0, 1.0, 4, swapped)
+    assert alt == "lavfi=[pan=stereo|c0=1.0000*c0+1.0000*c1+0.0000*c2+0.0000*c3|c1=1.0000*c0+1.0000*c1+0.0000*c2+0.0000*c3]"
+    let legacy = stem_mix_filter(1.0, 0.5, 1.0, 2, DEFAULT_ORDER)
+    assert legacy == "lavfi=[pan=stereo|c0=0.5000*c0+0.2500*c1|c1=0.5000*c0+0.2500*c1]"
+}
+
+pub fn main() needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let samples: [str; 8] = [
+        "خلي الصورة أفتح وشيل الضوضاء وحولها أبيض وأسود",
+        "crop to 9:16, add text 'Notflix' at the bottom, speed 1.25x",
+        "supprime la musique et mets 1080p",
+        "hazlo más brillante y con viñeta",
+        "الشَّاشة أغمق شوية، وبلاش الموسيقى",
+        "زوم ١٫٥ و سرعة 0,5",
+        "حول الفيديو لـ 1440p و شيل الموسيقى",
+        "onze: أزيلي الضوضاء وضيفي فينييت",
+    ]
+    let n: u64 = 40000
+    let timer = std.time.Timer.start()
+    let hits: u64 = 0
+    for _ in 0..n {
+        for s in samples {
+            let t = notflix_core.tokenize(notflix_core.normalize(s))
+            if notflix_core.has_word(t, ["ابيض واسود", "grayscale", "noir et blanc"]) {
+                hits += 1
+            }
+            if notflix_core.has_word(t, ["ضوضاء", "noise"]) {
+                hits += 1
+            }
+        }
+    }
+    let ms = timer.elapsed_ms()
+    let calls = n * 8
+    std.sys.Stdio.write_out("blood: $calls instructions parsed in $ms ms (hits ${hits})\n")?
+}
+
+/// C-ABI entry point for the Android/Kotlin shell and WebAssembly: writes the
+/// mpv filter into `out` and returns its length in bytes.
+@export("nf_stem_filter4")
+pub fn nf_stem_filter4(v: f64, m: f64, e: f64, mut out: [u8]) -> u64 {
+    let s = stem_mix_filter(v, m, e, 4, DEFAULT_ORDER)
+    let b = std.bytes.of_str(s)
+    let n = if b.len() < out.len() { b.len() } else { out.len() }
+    for i in 0..n {
+        out[i] = b[i]
+    }
+    n
+}

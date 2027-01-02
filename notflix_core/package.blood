@@ -1,0 +1,6 @@
+Package {
+    name: "notflix_core"
+    version: "0.1.0"
+    entry: "notflix_core.main"
+    ffi: Ffi { symbols: ["nf_stem_filter4"] }
+}

@@ -1,0 +1,246 @@
+namespace notflix_core
+
+const AR_PREFIXES: [str; 12] = ["وال", "بال", "كال", "فال", "ال", "لل", "و", "ف", "ب", "ك", "ل", "س"]
+
+fn push_cp(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800 {
+        out.push_byte(((cp >> 6) | 0xC0).to_u8())
+        out.push_byte(((cp & 0x3F) | 0x80).to_u8())
+    } else if cp < 0x10000 {
+        out.push_byte(((cp >> 12) | 0xE0).to_u8())
+        out.push_byte((((cp >> 6) & 0x3F) | 0x80).to_u8())
+        out.push_byte(((cp & 0x3F) | 0x80).to_u8())
+    } else {
+        out.push_byte(((cp >> 18) | 0xF0).to_u8())
+        out.push_byte((((cp >> 12) & 0x3F) | 0x80).to_u8())
+        out.push_byte((((cp >> 6) & 0x3F) | 0x80).to_u8())
+        out.push_byte(((cp & 0x3F) | 0x80).to_u8())
+    }
+}
+
+fn in_range(cp: u32, lo: u32, hi: u32) -> bool {
+    cp >= lo && cp <= hi
+}
+
+fn is_arabic_diacritic(cp: u32) -> bool {
+    in_range(cp, 0x610, 0x61A) || in_range(cp, 0x64B, 0x65F) || cp == 0x670 || in_range(cp, 0x6D6, 0x6ED)
+}
+
+/// NFKD accent folding for the Latin-1 letters used by Spanish, French,
+/// German and Portuguese instructions. Every branch returns a lowercase base.
+fn latin_base(cp: u32) -> u32 {
+    if cp == 0xC7 || cp == 0xE7 {
+        return 0x63
+    }
+    if cp == 0xD1 || cp == 0xF1 {
+        return 0x6E
+    }
+    if cp == 0xDD || cp == 0xFD || cp == 0xFF {
+        return 0x79
+    }
+    if cp == 0xD8 || cp == 0xF8 {
+        return 0x6F
+    }
+    if cp == 0xD0 || cp == 0xF0 {
+        return 0x64
+    }
+    if in_range(cp, 0xC0, 0xC5) || in_range(cp, 0xE0, 0xE5) {
+        return 0x61
+    }
+    if in_range(cp, 0xC8, 0xCB) || in_range(cp, 0xE8, 0xEB) {
+        return 0x65
+    }
+    if in_range(cp, 0xCC, 0xCF) || in_range(cp, 0xEC, 0xEF) {
+        return 0x69
+    }
+    if in_range(cp, 0xD2, 0xD6) || in_range(cp, 0xF2, 0xF6) {
+        return 0x6F
+    }
+    if in_range(cp, 0xD9, 0xDC) || in_range(cp, 0xF9, 0xFC) {
+        return 0x75
+    }
+    cp
+}
+
+fn map_arabic(cp: u32) -> u32 {
+    if cp == 0x623 || cp == 0x625 || cp == 0x622 || cp == 0x671 {
+        0x627
+    } else if cp == 0x649 {
+        0x64A
+    } else if cp == 0x629 {
+        0x647
+    } else if cp == 0x624 {
+        0x648
+    } else if cp == 0x626 {
+        0x64A
+    } else {
+        cp
+    }
+}
+
+fn arabic_digit(cp: u32) -> u32 {
+    if in_range(cp, 0x660, 0x669) {
+        0x30 + (cp - 0x660)
+    } else if in_range(cp, 0x6F0, 0x6F9) {
+        0x30 + (cp - 0x6F0)
+    } else {
+        cp
+    }
+}
+
+fn keep_cp(cp: u32) -> bool {
+    if cp < 0x80 {
+        in_range(cp, 0x30, 0x39) || in_range(cp, 0x61, 0x7A) || cp == 0x25 || cp == 0x3A
+    } else if in_range(cp, 0x621, 0x64A) {
+        true
+    } else if in_range(cp, 0x400, 0x4FF) {
+        true
+    } else if in_range(cp, 0x590, 0x5FF) {
+        true
+    } else if in_range(cp, 0x900, 0x97F) {
+        true
+    } else {
+        in_range(cp, 0x4E00, 0x9FFF)
+    }
+}
+
+fn is_digit_cp(cp: u32) -> bool {
+    in_range(cp, 0x30, 0x39)
+}
+
+/// Same contract as `server/prompt_parser.normalize`: accent folding, Arabic
+/// letter normalisation, digit folding, punctuation collapsed to one space.
+pub fn normalize(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let prev_digit = false
+    let prev_space = false
+    let pending_sep = false
+    for c in text.chars() {
+        let cp: u32 = c
+        if is_arabic_diacritic(cp) || cp == 0x640 {
+            continue
+        }
+        let base = latin_base(map_arabic(arabic_digit(cp)))
+        let mapped = if base >= 0x41 && base <= 0x5A { base + 0x20 } else { base }
+        if mapped == 0x2C || mapped == 0x66B {
+            if prev_digit {
+                pending_sep = true
+            } else if !prev_space {
+                push_cp(mut out, 0x20)
+                prev_space = true
+            }
+            prev_digit = false
+            continue
+        }
+        let ch = if mapped == 0x66A {
+            0x25
+        } else if is_digit_cp(mapped) || (mapped >= 0x61 && mapped <= 0x7A) || mapped == 0x25 || mapped == 0x3A || mapped == 0x2E {
+            mapped
+        } else if keep_cp(mapped) {
+            mapped
+        } else {
+            0x20
+        }
+        if pending_sep {
+            if is_digit_cp(ch) {
+                push_cp(mut out, 0x2E)
+            } else if !prev_space {
+                push_cp(mut out, 0x20)
+                prev_space = true
+            }
+            pending_sep = false
+        }
+        if ch == 0x20 {
+            if !prev_space {
+                push_cp(mut out, 0x20)
+            }
+            prev_space = true
+            prev_digit = false
+        } else {
+            push_cp(mut out, ch)
+            prev_space = false
+            prev_digit = is_digit_cp(ch)
+        }
+    }
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) ?? ""
+}
+
+pub fn tokenize(norm: str) -> Vec<str> {
+    let parts = norm.split(" ")
+    let out = Vec.new<str>()
+    for p in move parts {
+        if !p.is_empty() {
+            out.push(move p)
+        }
+    }
+    out
+}
+
+fn is_ascii_word(w: str) -> bool {
+    if w.is_empty() {
+        return false
+    }
+    for c in w.chars() {
+        let cp: u32 = c
+        if cp < 0x61 || cp > 0x7A {
+            return false
+        }
+    }
+    true
+}
+
+fn token_matches(token: str, word: str) -> bool {
+    if token == word {
+        return true
+    }
+    for p in AR_PREFIXES {
+        if token.starts_with(p) && token[p.len()..] == word {
+            return true
+        }
+    }
+    if word.len() >= 4 && is_ascii_word(word) {
+        return token.starts_with(word)
+    }
+    false
+}
+
+/// Port of `prompt_parser.has`: multi-word phrases match the joined sentence,
+/// single words match a token after stripping an Arabic clitic prefix.
+pub fn has_word(tokens: [str], words: [str]) -> bool {
+    let joined = std.text.join(tokens.to_vec(), " ")
+    for word in words {
+        if word.contains(" ") {
+            if joined.contains(word) {
+                return true
+            }
+            continue
+        }
+        for token in tokens {
+            if token_matches(token, word) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+test "normalize matches the python parser" {
+    assert normalize("خلي الصورة أفتح وشيل الضوضاء وحولها أبيض وأسود") == "خلي الصوره افتح وشيل الضوضاء وحولها ابيض واسود"
+    assert normalize("crop to 9:16, add text 'Notflix' at the bottom, speed 1.25x") == "crop to 9:16 add text notflix at the bottom speed 1.25x"
+    assert normalize("supprime la musique et mets 1080p") == "supprime la musique et mets 1080p"
+    assert normalize("hazlo más brillante y con viñeta") == "hazlo mas brillante y con vineta"
+    assert normalize("الشَّاشة أغمق شوية، وبلاش الموسيقى") == "الشاشه اغمق شويه وبلاش الموسيقي"
+    assert normalize("زوم ١٫٥ و سرعة 0,5") == "زوم 1.5 و سرعه 0.5"
+    assert normalize("حول الفيديو لـ 1440p و شيل الموسيقى") == "حول الفيديو ل 1440p و شيل الموسيقي"
+    assert normalize("onze: أزيلي الضوضاء وضيفي فينييت") == "onze: ازيلي الضوضاء وضيفي فينييت"
+}
+
+test "has_word follows the arabic clitic rules" {
+    let t = tokenize(normalize("خلي الصورة أفتح وشيل الضوضاء وحولها أبيض وأسود"))
+    assert has_word(t, ["ابيض واسود", "grayscale"])
+    assert has_word(t, ["ضوضاء", "noise"])
+    assert has_word(t, ["افتح"])
+    assert !has_word(t, ["فينييت"])
+}
