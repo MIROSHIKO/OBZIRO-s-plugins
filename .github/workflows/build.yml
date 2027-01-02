@@ -31,9 +31,10 @@ jobs:
           file ../app/src/main/jniLibs/arm64-v8a/libnotflix_core.so
 
       - name: Build APK
-        env:
-          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
         run: |
+          ls /usr/lib/jvm
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$(ls -d /usr/lib/jvm/*17* 2>/dev/null | head -1)}"
+          export PATH="$JAVA_HOME/bin:$PATH"
           java -version
           curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/g.zip
           unzip -q /tmp/g.zip -d /opt
